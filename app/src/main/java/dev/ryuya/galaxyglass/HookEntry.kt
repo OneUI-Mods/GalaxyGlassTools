@@ -55,12 +55,14 @@ class HookEntry : XposedModule() {
             return
         }
         if (Process.myUid() / 100000 != 0) return detachUnused()
-        val supported = if (target == CAPTURE) GlassTargets.supportsCaptureGlass() else GlassTargets.supportsSystemGlass()
+        val reviewed = GlassTargets.supportsSystemGlass()
+        val supported = if (target == CAPTURE) GlassTargets.supportsCaptureGlass() else GlassTargets.canCheckSystemGlass()
         if (!supported) return detachUnused()
         val helper = target == SYSTEM_UI && CrashGuard.isSystemUiAppearanceHelper(process)
         val capture = target == CAPTURE && (process == CAPTURE || process.startsWith("$CAPTURE:"))
         val homeEdge = target == LAUNCHER && process == "$LAUNCHER:cocktailsettings"
         if (!helper && !capture && !homeEdge && process != target) return detachUnused()
+        if (!reviewed && homeEdge) return detachUnused()
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
         ModernHook.aroundMethod(attach) { chain ->
             val result = chain.proceed()
@@ -93,7 +95,13 @@ class HookEntry : XposedModule() {
                                     initialActivity = activity?.takeUnless(Activity::isDestroyed))
                                 scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + 90_000)
                             }
-                            if (homeEdge) attach() else DexSymbols.whenPrepared(app, attach)
+                            if (homeEdge) attach()
+                            else if (reviewed) DexSymbols.whenPrepared(app, attach)
+                            else DexSymbols.whenDiscovered(app) {
+                                if (DexSymbols.provenTarget(param.classLoader)) attach()
+                                else HostStatus.reportFeature(app, if (target == LAUNCHER) GlassAppearance.HOME
+                                    else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
+                            }
                             return@runCatching
                         }
                     }

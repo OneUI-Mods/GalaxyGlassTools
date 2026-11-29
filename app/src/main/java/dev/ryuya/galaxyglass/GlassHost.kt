@@ -108,7 +108,7 @@ internal class GlassHost(
 
     fun start(previous: Array<*>? = null, ready: (() -> Unit)? = null) {
         onReady = ready
-        if (Build.VERSION.SDK_INT < 33 || !GlassTargets.supportsSystemGlass()) return
+        if (Build.VERSION.SDK_INT < 33 || !GlassTargets.canCheckSystemGlass()) return
         if (homeEdgeOnly) {
             edgeSettings = GlassLauncherControls(app, loader, {
                 if (appearance.home && keyguard?.isKeyguardLocked == false) appearance.strength else 0

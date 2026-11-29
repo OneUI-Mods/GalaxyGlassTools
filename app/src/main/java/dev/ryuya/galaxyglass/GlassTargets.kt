@@ -10,9 +10,14 @@ internal object GlassTargets {
     const val CAPTURE_SETTING = "glass_capture_controls"
     private const val FINGERPRINT =
         "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZI9_SJP1BZI9:user/release-keys"
+    private const val BZJC_FINGERPRINT =
+        "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZJC_SJP1BZJC:user/release-keys"
     val HOSTS = setOf(LAUNCHER, SYSTEM_UI, CAPTURE)
 
-    fun supportsSystemGlass() = Build.VERSION.SDK_INT == 37 && Build.FINGERPRINT == FINGERPRINT
+    fun canCheckSystemGlass() = Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q"
+
+    fun supportsSystemGlass() = Build.VERSION.SDK_INT == 37 &&
+        (Build.FINGERPRINT == FINGERPRINT || Build.FINGERPRINT == BZJC_FINGERPRINT)
 
     fun supportsCaptureGlass() = supportsSystemGlass() ||
         (Build.VERSION.SDK_INT == 36 && Build.MODEL == "SM-S948Q" && Build.DEVICE == "m3q" &&

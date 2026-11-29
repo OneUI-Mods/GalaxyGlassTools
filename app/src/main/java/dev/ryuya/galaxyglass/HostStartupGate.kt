@@ -47,6 +47,8 @@ internal object HostStartupGate {
         UnlockStartup(
                 isUnlocked = { unlocked(app) },
                 subscribe = { check ->
+                    // The Application's outer context can change after its attach hook returns.
+                    val receiverContext = app.createDeviceProtectedStorageContext()
                     val receiver =
                         object : BroadcastReceiver() {
                             override fun onReceive(context: Context, intent: Intent) {
@@ -55,7 +57,7 @@ internal object HostStartupGate {
                         }
                     if (tracksHome) app.registerActivityLifecycleCallbacks(lifecycle)
                     try {
-                        app.registerReceiver(
+                        receiverContext.registerReceiver(
                             receiver,
                             IntentFilter(Intent.ACTION_USER_UNLOCKED),
                             Context.RECEIVER_NOT_EXPORTED,
@@ -65,7 +67,7 @@ internal object HostStartupGate {
                         throw error
                     }
                     val removeListener: () -> Unit = {
-                        app.unregisterReceiver(receiver)
+                        receiverContext.unregisterReceiver(receiver)
                         if (tracksHome) app.unregisterActivityLifecycleCallbacks(lifecycle)
                     }
                     removeListener

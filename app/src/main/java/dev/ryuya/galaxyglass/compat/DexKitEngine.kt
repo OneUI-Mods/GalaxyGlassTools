@@ -12,7 +12,7 @@ import org.luckypray.dexkit.result.MethodData
 object DexKitEngine {
     fun explore(apk: File, profile: JSONObject): Map<String, String?> {
         DexKitNative.load()
-        val exact =
+        val exactApk =
             profile.getString("sha256") ==
                 File(apk.path).inputStream().use { stream ->
                     val digest = MessageDigest.getInstance("SHA-256")
@@ -28,13 +28,23 @@ object DexKitEngine {
             bridge.setThreadNum(2)
             val output = linkedMapOf<String, String?>()
             val seeds = profile.getJSONArray("classes")
+            val namedClasses = if (exactApk) emptyMap() else {
+                (0 until seeds.length()).associate { index ->
+                    val name = seeds.getJSONObject(index).getString("name")
+                    name to bridge.getClassData(name)
+                }
+            }
+            val exact = exactApk || (namedClasses.isNotEmpty() && (0 until seeds.length()).all { index ->
+                val seed = seeds.getJSONObject(index)
+                matchesNamedClass(seed, namedClasses[seed.getString("name")])
+            })
             val classes = linkedMapOf<String, ClassData?>()
             for (i in 0 until seeds.length()) {
                 val seed = seeds.getJSONObject(i)
                 val original = seed.getString("name")
                 val anchors = seed.strings("anchors")
                 val found =
-                    if (exact) bridge.getClassData(original)
+                    if (exact) namedClasses[original] ?: bridge.getClassData(original)
                     else if (anchors.size >= 2) {
                         bridge.findClass { matcher { usingStrings(anchors) } }.singleOrNull()
                     } else null
@@ -222,6 +232,29 @@ object DexKitEngine {
                 }
             }
             output
+        }
+    }
+
+    private fun matchesNamedClass(seed: JSONObject, candidate: ClassData?): Boolean {
+        if (candidate == null) return false
+        val parent = candidate.superClass?.name
+        if (parent != null && parent != seed.optString("super")) return false
+        val methods = seed.getJSONArray("methods")
+        val fields = seed.getJSONArray("fields")
+        return (0 until methods.length()).all { index ->
+            val expected = methods.getJSONObject(index)
+            val parameters = expected.strings("params")
+            candidate.methods.count {
+                it.name == expected.getString("name") && it.paramTypeNames == parameters &&
+                    it.returnTypeName == expected.getString("returns") &&
+                    Modifier.isStatic(it.modifiers) == expected.getBoolean("static")
+            } == 1
+        } && (0 until fields.length()).all { index ->
+            val expected = fields.getJSONObject(index)
+            candidate.fields.count {
+                it.name == expected.getString("name") && it.typeName == expected.getString("type") &&
+                    Modifier.isStatic(it.modifiers) == expected.getBoolean("static")
+            } == 1
         }
     }
 

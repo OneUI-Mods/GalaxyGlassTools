@@ -87,7 +87,7 @@ class GlassActivity : AppCompatActivity() {
         GlassSettings.migrate(this)
         val prefs = getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE)
         statePrefs = getSharedPreferences("host_status", Context.MODE_PRIVATE)
-        val supported = GlassTargets.supportsCaptureGlass()
+        val supported = GlassTargets.supportsCaptureGlass() || GlassTargets.canCheckSystemGlass()
         bindAppearanceAndTargets(prefs, supported)
         bindManagement(supported)
         bindPages(Page.entries.getOrElse(state?.getInt(STATE_PAGE) ?: 0) { Page.APPEARANCE })
@@ -122,7 +122,7 @@ class GlassActivity : AppCompatActivity() {
             requireViewById<MaterialSwitch>(target.control).apply {
                 isChecked = if (target == TargetOption.LOCK_SCREEN) GlassAppearance.lockScreenEnabled(prefs)
                     else prefs.getBoolean(target.key, false)
-                isEnabled = target == TargetOption.CAPTURE || GlassTargets.supportsSystemGlass() || !supported
+                isEnabled = target == TargetOption.CAPTURE || GlassTargets.canCheckSystemGlass() || !supported
             }
         }
         val systemApps = requireViewById<MaterialSwitch>(R.id.glass_system_apps)
