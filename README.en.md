@@ -1,6 +1,6 @@
 # Galaxy Glass Tools
 
-Installation requires Android 17 (API 37) or later.
+This prerelease installs on Android 16 (API 36) or later. On Android 16 Galaxy devices, support for the One UI Home dock and Samsung Capture is experimental.
 
 [日本語](README.md) · [Developer guide](docs/development.md)
 
@@ -16,6 +16,6 @@ The system-app adapter styles toolbars, tabs, search bars, navigation, cards, di
 
 Authentication screens, protected windows, and the keyboard during password entry retain their native appearance.
 
-On Galaxy devices running Android 17, glass effects require matching classes, method signatures and field types in each host. The physical-device baseline is Galaxy S26 Ultra. The local preview is available without enabling the module.
+On Galaxy devices running Android 17, glass effects require matching classes, method signatures and field types in each host. The physical-device baseline is Galaxy S26 Ultra. The dock checks its own method signatures, so it can work on launchers where some Home effects are unavailable. The local preview is available without enabling the module.
 
 The **Manage** tab can reload One UI Home and Samsung Capture separately with root access. Home opens immediately. Samsung Capture starts on the next screenshot or recording. A current recording or screen share blocks its reload.

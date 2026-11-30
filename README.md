@@ -1,6 +1,6 @@
 # Galaxy Glass Tools
 
-インストールにはAndroid 17（API 37）以降が必要です。
+この試験版はAndroid 16（API 36）以降にインストールできます。Android 16のGalaxyでは、One UIホームのドックとSamsung Captureの対応を試験しています。
 
 [English](README.en.md) · [開発者向け](docs/development.md)
 
@@ -16,6 +16,6 @@ GalaxyのSystemUI、One UIホーム、Samsung Capture、画面を持つシステ
 
 認証画面や保護されたウィンドウ、パスワード入力時のキーボードは純正表示を使います。
 
-Android 17のGalaxyでは、対象アプリのクラス・メソッド・フィールドが照合を通るとガラス効果を適用できます。実機確認の基準はGalaxy S26 Ultraです。アプリ内プレビューはモジュールを有効にする前にも使えます。
+Android 17のGalaxyでは、対象アプリのクラス・メソッド・フィールドが照合を通るとガラス効果を適用できます。実機確認の基準はGalaxy S26 Ultraです。ドックは必要なメソッドを個別に照合するため、ホームの一部の機能が対応していない場合でも使えます。アプリ内プレビューはモジュールを有効にする前にも使えます。
 
 「管理」タブからOne UIホームとSamsung Captureを個別に再読み込みできます。Root権限を許可すると、ホームはすぐに開き、Samsung Captureは次回の撮影時に起動します。録画や画面共有の実行中はSamsung Captureの再読み込みを止めます。
