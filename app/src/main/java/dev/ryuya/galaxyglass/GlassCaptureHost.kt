@@ -82,7 +82,10 @@ internal class GlassCaptureHost(private val app: Application, private val loader
         val controller = DexSymbols.findClass(
             "com.samsung.android.app.smartcapture.screenrecorder.ScreenRecorderController", false, loader)
         val popup = controller.getDeclaredField("mSoundSettingSuggestionPopup").apply { isAccessible = true }
-        val record = controller.declaredMethods.single { it.name == "showSoundSettingSuggestionPopup" }
+        val record = controller.getDeclaredMethod("showSoundSettingSuggestionPopup")
+        check(record.returnType == Void.TYPE && Dialog::class.java.isAssignableFrom(popup.type))
+        check(!java.lang.reflect.Modifier.isStatic(record.modifiers) &&
+            !java.lang.reflect.Modifier.isStatic(popup.modifiers))
         ModernHook.aroundMethod(record) { chain ->
             val result = chain.proceed()
             runCatching {

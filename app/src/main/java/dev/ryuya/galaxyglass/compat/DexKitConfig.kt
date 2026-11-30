@@ -6,7 +6,7 @@ internal object DexKitConfig {
     val MODULE_VERSION
         get() = dev.ryuya.galaxyglass.BuildConfig.VERSION_CODE
 
-    const val PROFILE_HASH = "69dcc9ef6676ad0a980953d92f7d4a7642b482d744d5b6131af4595267cda8c0"
+    const val PROFILE_HASH = "9623434df7ccca227dd35351ad6ff1ba6fa7a4f8f4057a2b64de900fbbf16e30"
     val FEATURE_PREFIXES = setOf("volumestar-glass-v2")
     val HOSTS = setOf("com.sec.android.app.launcher", "com.android.systemui")
     val TARGETS = HOSTS + "com.samsung.android.soundassistant"

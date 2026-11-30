@@ -16,6 +16,6 @@ The system-app adapter styles toolbars, tabs, search bars, navigation, cards, di
 
 Authentication screens, protected windows, and the keyboard during password entry retain their native appearance.
 
-The main rendering contract targets Android 17 BZI9 on the Galaxy S26 Ultra (SM-S948Q). The local preview is available without enabling the module.
+On Galaxy devices running Android 17, glass effects require matching classes, method signatures and field types in each host. The physical-device baseline is Galaxy S26 Ultra. The local preview is available without enabling the module.
 
 The **Manage** tab can reload One UI Home and Samsung Capture separately with root access. Home opens immediately. Samsung Capture starts on the next screenshot or recording. A current recording or screen share blocks its reload.

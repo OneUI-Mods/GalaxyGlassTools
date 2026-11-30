@@ -104,7 +104,9 @@ object DexSymbols {
     fun provenTarget(loader: ClassLoader?): Boolean {
         if (!prepared) return false
         val data = group(loader)?.bindings ?: return false
-        return data.isNotEmpty() && data.values.all { it != null }
+        // Circle Search's optional plugin is resolved by its own controller.
+        val required = data.filterKeys { it != "C:circle.recents.TaskSource" }
+        return required.isNotEmpty() && required.values.all { it != null }
     }
 
     private val owners = WeakHashMap<ClassLoader, Pair<Long, Group?>>()

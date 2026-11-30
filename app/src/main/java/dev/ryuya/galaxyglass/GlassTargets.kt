@@ -14,12 +14,12 @@ internal object GlassTargets {
         "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZJC_SJP1BZJC:user/release-keys"
     val HOSTS = setOf(LAUNCHER, SYSTEM_UI, CAPTURE)
 
-    fun canCheckSystemGlass() = Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q"
+    fun canCheckSystemGlass() = Build.VERSION.SDK_INT == 37 && Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 
     fun supportsSystemGlass() = Build.VERSION.SDK_INT == 37 &&
         (Build.FINGERPRINT == FINGERPRINT || Build.FINGERPRINT == BZJC_FINGERPRINT)
 
-    fun supportsCaptureGlass() = supportsSystemGlass() ||
+    fun supportsCaptureGlass() = canCheckSystemGlass() ||
         (Build.VERSION.SDK_INT == 36 && Build.MODEL == "SM-S948Q" && Build.DEVICE == "m3q" &&
             Build.DISPLAY == "BP4A.251205.006.S948QOPS1AZHL")
 }

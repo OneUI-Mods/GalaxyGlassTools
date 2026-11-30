@@ -128,7 +128,10 @@ internal class CaptureToolbarGlass(private val runtime: GlassCaptureRuntime) {
         val toolbar = DexSymbols.findClass(
             "com.samsung.android.app.smartcapture.screenshot.toolbar.ToolbarBackgroundView", loader,
         )
-        Hooks.hook(toolbar.getDeclaredMethod("onDraw", Canvas::class.java), object : HookCallback() {
+        val draw = toolbar.getDeclaredMethod("onDraw", Canvas::class.java)
+        check(View::class.java.isAssignableFrom(toolbar) && draw.returnType == Void.TYPE &&
+            !java.lang.reflect.Modifier.isStatic(draw.modifiers))
+        Hooks.hook(draw, object : HookCallback() {
             override fun afterHookedMethod(p: MethodHookParam) {
                 if (!enabled() || !main.looper.isCurrentThread) return
                 val view = p.thisObject as? View ?: return

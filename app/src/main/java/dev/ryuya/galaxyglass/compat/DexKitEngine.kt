@@ -29,15 +29,30 @@ object DexKitEngine {
             val output = linkedMapOf<String, String?>()
             val seeds = profile.getJSONArray("classes")
             val namedClasses = if (exactApk) emptyMap() else {
-                (0 until seeds.length()).associate { index ->
+                val named = (0 until seeds.length()).associate { index ->
                     val name = seeds.getJSONObject(index).getString("name")
                     name to bridge.getClassData(name)
+                }.toMutableMap()
+                for (index in 0 until seeds.length()) {
+                    val seed = seeds.getJSONObject(index)
+                    val selector = seed.optJSONObject("typeSource") ?: continue
+                    val owner = named[selector.getString("owner")]
+                    val field = owner?.fields?.singleOrNull {
+                        it.name == selector.getString("field") && !Modifier.isStatic(it.modifiers)
+                    }
+                    named[seed.getString("name")] = field?.let { bridge.getClassData(it.typeName) }
                 }
+                named
             }
-            val exact = exactApk || (namedClasses.isNotEmpty() && (0 until seeds.length()).all { index ->
-                val seed = seeds.getJSONObject(index)
-                matchesNamedClass(seed, namedClasses[seed.getString("name")])
-            })
+            fun namedType(type: String): String =
+                if (type.endsWith("[]")) namedType(type.removeSuffix("[]")) + "[]"
+                else namedClasses[type]?.name ?: type
+            val exact = exactApk || (namedClasses.isNotEmpty() &&
+                namedClasses.values.mapNotNull { it?.name }.toSet().size == namedClasses.size &&
+                (0 until seeds.length()).all { index ->
+                    val seed = seeds.getJSONObject(index)
+                    matchesNamedClass(seed, namedClasses[seed.getString("name")], ::namedType)
+                })
             val classes = linkedMapOf<String, ClassData?>()
             for (i in 0 until seeds.length()) {
                 val seed = seeds.getJSONObject(i)
@@ -235,24 +250,24 @@ object DexKitEngine {
         }
     }
 
-    private fun matchesNamedClass(seed: JSONObject, candidate: ClassData?): Boolean {
+    private fun matchesNamedClass(seed: JSONObject, candidate: ClassData?, mappedType: (String) -> String): Boolean {
         if (candidate == null) return false
         val parent = candidate.superClass?.name
-        if (parent != null && parent != seed.optString("super")) return false
+        if (parent != null && parent != mappedType(seed.optString("super"))) return false
         val methods = seed.getJSONArray("methods")
         val fields = seed.getJSONArray("fields")
         return (0 until methods.length()).all { index ->
             val expected = methods.getJSONObject(index)
-            val parameters = expected.strings("params")
+            val parameters = expected.strings("params").map(mappedType)
             candidate.methods.count {
                 it.name == expected.getString("name") && it.paramTypeNames == parameters &&
-                    it.returnTypeName == expected.getString("returns") &&
+                    it.returnTypeName == mappedType(expected.getString("returns")) &&
                     Modifier.isStatic(it.modifiers) == expected.getBoolean("static")
             } == 1
         } && (0 until fields.length()).all { index ->
             val expected = fields.getJSONObject(index)
             candidate.fields.count {
-                it.name == expected.getString("name") && it.typeName == expected.getString("type") &&
+                it.name == expected.getString("name") && it.typeName == mappedType(expected.getString("type")) &&
                     Modifier.isStatic(it.modifiers) == expected.getBoolean("static")
             } == 1
         }
