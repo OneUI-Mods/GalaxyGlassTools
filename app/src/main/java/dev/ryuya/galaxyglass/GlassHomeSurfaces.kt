@@ -43,9 +43,9 @@ internal class GlassHomeSurfaces(
             HookEntry.log("GLASS_FOLDER_LENS_UNAVAILABLE ${it.javaClass.simpleName}")
         }.getOrNull()
     } else null
-    private val controls = if (dockContract == null) {
-        GlassLauncherControls(context, loader, level, dark, material, onDrawn, onSurface)
-    } else null
+    private val controls =
+        GlassLauncherControls(context, loader, level, dark, material, onDrawn, onSurface,
+            quickOptionsOnly = dockContract != null)
 
     init {
         ModernHook.aroundMethod(setup) { chain ->
@@ -62,19 +62,19 @@ internal class GlassHomeSurfaces(
         if (isHomeWidgetBoundary(root)) return
         if (root.javaClass == container) dock.watch(root as ViewGroup)
         folderBackdrop?.find(root)
-        controls?.find(root)
+        controls.find(root)
         if (root is ViewGroup) for (index in 0 until root.childCount) scan(root.getChildAt(index))
     }
 
     fun idleForHotReload() = folderIcons?.idleForHotReload() != false &&
         folderBackdrop?.idleForHotReload() != false
 
-    fun stateForReload() = controls?.stateForReload()
+    fun stateForReload() = controls.stateForReload()
 
-    fun reconnect(saved: Any?) = controls?.reconnect(saved)
+    fun reconnect(saved: Any?) = controls.reconnect(saved)
 
     fun close() {
-        for (retire in listOf<() -> Unit>(dock::close, { folderBackdrop?.close() }, { controls?.close() })) {
+        for (retire in listOf<() -> Unit>(dock::close, { folderBackdrop?.close() }, { controls.close() })) {
             runCatching(retire).onFailure { HookEntry.log("GLASS_HOME_RETIRE ${it.javaClass.simpleName}") }
         }
     }
@@ -83,7 +83,7 @@ internal class GlassHomeSurfaces(
         dock.refresh()
         folderIcons?.refresh()
         folderBackdrop?.refresh()
-        controls?.refresh()
+        controls.refresh()
     }
 
     fun wallpaperChanged() = dock.wallpaperChanged()

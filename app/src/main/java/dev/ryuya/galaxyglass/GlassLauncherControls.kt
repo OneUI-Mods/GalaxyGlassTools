@@ -40,6 +40,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.view.OneShotPreDrawListener
 import dev.ryuya.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -55,6 +56,7 @@ internal class GlassLauncherControls(
     private val onDrawn: () -> Unit,
     private val onSurface: (String, GlassSurfaceStage) -> Unit,
     private val edgeSettingsOnly: Boolean = false,
+    private val quickOptionsOnly: Boolean = false,
 ) {
     private enum class Role(val tag: String) {
         MENU("quick_options"), ARROW("quick_options_arrow"), MENU_TITLE("quick_options_title"),
@@ -182,8 +184,12 @@ internal class GlassLauncherControls(
     private var retired = false
 
     init {
-        install("launcher_plates") { hookLauncherPlates() }
-        if (!edgeSettingsOnly) installMainLauncherHooks(context, loader)
+        if (quickOptionsOnly) {
+            install("quick_options") { hookQuickOptions(loader) }
+        } else {
+            install("launcher_plates") { hookLauncherPlates() }
+            if (!edgeSettingsOnly) installMainLauncherHooks(context, loader)
+        }
     }
 
     private fun installMainLauncherHooks(context: Context, loader: ClassLoader) {
@@ -227,24 +233,45 @@ internal class GlassLauncherControls(
         check(optionId != 0 && optionTitleId != 0)
         val popup = DexSymbols.findClass("com.honeyspace.ui.common.quickoption.QuickOptionPopup", false, loader)
             .asSubclass(ViewGroup::class.java)
-        quickOptionType = popup
         val home = DexSymbols.findClass("com.honeyspace.ui.honeypots.homescreen.presentation.HomeView", false, loader)
+            .asSubclass(ViewGroup::class.java)
         val layout = home.getDeclaredMethod("onLayout", Boolean::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType)
+        check(layout.returnType == Void.TYPE && !Modifier.isStatic(layout.modifiers))
+        val access = QuickOptionAccess(popup)
         ModernHook.aroundMethod(layout) { chain ->
             val result = chain.proceed()
             safely { watchOptionScreen(chain.thisObject as ViewGroup, popup) }
             result
         }
+        optionAccess[popup] = access
+        quickOptionType = popup
     }
 
     private class QuickOptionAccess(type: Class<*>) {
-        val container = type.getDeclaredField("quickOptionContainer").apply { isAccessible = true }
-        val title = type.getDeclaredField("titleView").apply { isAccessible = true }
-        val arrow = type.getDeclaredField("arrow").apply { isAccessible = true }
-        val anchor = type.getMethod("getOriginalItemInfo")
-        val isFolder = anchor.returnType.getMethod("isFolderItem")
+        private fun viewField(owner: Class<*>, name: String, viewType: Class<out View>) =
+            owner.getDeclaredField(name).apply {
+                check(viewType.isAssignableFrom(type) && !Modifier.isStatic(modifiers))
+                isAccessible = true
+            }
+
+        val container = viewField(type, "quickOptionContainer", ViewGroup::class.java)
+        val title = viewField(type, "titleView", LinearLayout::class.java)
+        val arrow = viewField(type, "arrow", View::class.java)
+        val anchor = type.getMethod("getOriginalItemInfo").apply {
+            check(returnType.name == "com.honeyspace.common.interfaces.quickoption.PopupAnchorInfo" &&
+                !Modifier.isStatic(modifiers))
+        }
+        val isFolder = anchor.returnType.getMethod("isFolderItem").apply {
+            check(returnType == Boolean::class.javaPrimitiveType && !Modifier.isStatic(modifiers))
+        }
+
+        init {
+            val editText = title.type.getMethod("getTitleEditText")
+            check(TextView::class.java.isAssignableFrom(editText.returnType) &&
+                !Modifier.isStatic(editText.modifiers))
+        }
     }
 
     private fun quickOptionAccess(popup: View): QuickOptionAccess =
@@ -569,6 +596,16 @@ internal class GlassLauncherControls(
     /** Also recognises controls which were inflated before the module became ready. */
     fun find(view: View) {
         val id = view.id
+        if (quickOptionsOnly) {
+            val popup = quickOptionType ?: return
+            if (id == View.NO_ID || id == 0 ||
+                (id != optionId && id != homeScreenId && id != drawerId) ||
+                !ownsResource(view.resources, id)
+            ) return
+            if (id == optionId) watch(view, Role.MENU)
+            else if (view is ViewGroup) watchOptionScreen(view, popup)
+            return
+        }
         val isTabIndicator = tabIndicator?.isInstance(view) == true
         val isLargeFolder = largeFolderType?.isInstance(view) == true
         val plate = persistentPlates[id]
@@ -682,6 +719,8 @@ internal class GlassLauncherControls(
             val pair = item as? Array<*> ?: continue
             val view = (pair.getOrNull(0) as? WeakReference<*>)?.get() as? View ?: continue
             val role = Role.entries.firstOrNull { it.name == pair.getOrNull(1) } ?: continue
+            if (quickOptionsOnly && (quickOptionType == null ||
+                    (role != Role.MENU && role != Role.MENU_TITLE && role != Role.ARROW))) continue
             watch(view, role)
         }
     }

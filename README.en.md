@@ -1,6 +1,6 @@
 # Galaxy Glass Tools
 
-This prerelease installs on Android 16 (API 36) or later. On Android 16 Galaxy devices, support for the One UI Home dock and Samsung Capture is experimental.
+This prerelease installs on Android 16 (API 36) or later. On Android 16 Galaxy devices, support for the One UI Home dock, the long-press menu, and Samsung Capture is experimental.
 
 [日本語](README.md) · [Developer guide](docs/development.md)
 
