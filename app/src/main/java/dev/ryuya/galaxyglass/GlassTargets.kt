@@ -19,7 +19,6 @@ internal object GlassTargets {
     fun supportsSystemGlass() = Build.VERSION.SDK_INT == 37 &&
         (Build.FINGERPRINT == FINGERPRINT || Build.FINGERPRINT == BZJC_FINGERPRINT)
 
-    fun supportsCaptureGlass() = canCheckSystemGlass() ||
-        (Build.VERSION.SDK_INT == 36 && Build.MODEL == "SM-S948Q" && Build.DEVICE == "m3q" &&
-            Build.DISPLAY == "BP4A.251205.006.S948QOPS1AZHL")
+    fun supportsCaptureGlass() = Build.VERSION.SDK_INT in 36..37 &&
+        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 }

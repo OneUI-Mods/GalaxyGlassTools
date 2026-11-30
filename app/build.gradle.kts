@@ -23,7 +23,7 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "dev.ryuya.galaxyglass"
-        minSdk = 37
+        minSdk = 36
         targetSdk = 37
         versionCode = 66
         versionName = "0.4.42"
