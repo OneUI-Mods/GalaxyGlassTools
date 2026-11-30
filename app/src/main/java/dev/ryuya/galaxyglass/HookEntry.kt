@@ -56,7 +56,11 @@ class HookEntry : XposedModule() {
         }
         if (Process.myUid() / 100000 != 0) return detachUnused()
         val reviewed = GlassTargets.supportsSystemGlass()
-        val supported = if (target == CAPTURE) GlassTargets.supportsCaptureGlass() else GlassTargets.canCheckSystemGlass()
+        val supported = when (target) {
+            CAPTURE -> GlassTargets.supportsCaptureGlass()
+            LAUNCHER -> GlassTargets.canCheckHomeGlass()
+            else -> GlassTargets.canCheckSystemGlass()
+        }
         if (!supported) return detachUnused()
         val helper = target == SYSTEM_UI && CrashGuard.isSystemUiAppearanceHelper(process)
         val capture = target == CAPTURE && (process == CAPTURE || process.startsWith("$CAPTURE:"))
@@ -69,7 +73,8 @@ class HookEntry : XposedModule() {
             val app = chain.thisObject as Application
             if (app.packageName == target) HostStartupGate.whenUnlocked(app) { activity ->
                 runCatching {
-                    if (!capture && !homeEdge) DexSymbols.configure(app)
+                    val dockOnAndroid16 = target == LAUNCHER && Build.VERSION.SDK_INT == 36
+                    if (!capture && !homeEdge && !dockOnAndroid16) DexSymbols.configure(app)
                     val guard = when {
                         helper -> CrashGuard.enterSystemUiAppearanceHelper(app, process)
                         homeEdge -> CrashGuard.enterApplicationGlass(app, process)
@@ -90,17 +95,26 @@ class HookEntry : XposedModule() {
                             return@runCatching
                         }
                         if (target == SYSTEM_UI || target == LAUNCHER) {
-                            val attach = {
+                            fun attach(dock: GlassDockContract? = null) {
                                 installAppearanceHost(app, param.classLoader, null,
-                                    initialActivity = activity?.takeUnless(Activity::isDestroyed))
+                                    initialActivity = activity?.takeUnless(Activity::isDestroyed), dockContract = dock)
                                 scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + 90_000)
                             }
-                            if (homeEdge) attach()
-                            else if (reviewed) DexSymbols.whenPrepared(app, attach)
-                            else DexSymbols.whenDiscovered(app) {
-                                if (DexSymbols.provenTarget(param.classLoader)) attach()
+                            fun attachDock() {
+                                val dock = if (target == LAUNCHER) {
+                                    runCatching { GlassDockContract.bind(param.classLoader) }.getOrNull()
+                                } else null
+                                if (dock != null) attach(dock)
                                 else HostStatus.reportFeature(app, if (target == LAUNCHER) GlassAppearance.HOME
                                     else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
+                            }
+                            when {
+                                homeEdge -> attach()
+                                reviewed -> DexSymbols.whenPrepared(app) { attach() }
+                                dockOnAndroid16 -> attachDock()
+                                else -> DexSymbols.whenDiscovered(app) {
+                                    if (DexSymbols.provenTarget(param.classLoader)) attach() else attachDock()
+                                }
                             }
                             return@runCatching
                         }
@@ -194,8 +208,12 @@ class HookEntry : XposedModule() {
             if (captureTarget) {
                 installCapture(app, loader, state.getOrNull(2))
             } else {
-                if (process != "$LAUNCHER:cocktailsettings") DexSymbols.configure(app)
-                installAppearanceHost(app, loader, state.getOrNull(2) as? Array<*>, ::reportHotUpdate)
+                val appearanceState = state.getOrNull(2) as? Array<*>
+                val dock = if (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true) {
+                    GlassDockContract.bind(loader)
+                } else null
+                if (dock == null && process != "$LAUNCHER:cocktailsettings") DexSymbols.configure(app)
+                installAppearanceHost(app, loader, appearanceState, ::reportHotUpdate, dockContract = dock)
             }
             if (deadline > 0) scheduleCaptureHealth(guard, deadline)
             param.oldHookHandles.forEach { it.unhook() }
@@ -220,13 +238,14 @@ class HookEntry : XposedModule() {
         state: Array<*>?,
         ready: (() -> Unit)? = null,
         initialActivity: Activity? = null,
+        dockContract: GlassDockContract? = null,
     ) {
         GlassHookDispatch.track()
         val brief = process == "$SYSTEM_UI:edgelighting"
         val host = GlassHost(app, loader, initialActivity,
             briefOnly = brief,
             systemSurfacesOnly = app.packageName == SYSTEM_UI && process != SYSTEM_UI && !brief,
-            homeEdgeOnly = process == "$LAUNCHER:cocktailsettings")
+            homeEdgeOnly = process == "$LAUNCHER:cocktailsettings", dockContract = dockContract)
         try {
             host.start(state, ready)
         } catch (error: Throwable) {

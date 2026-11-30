@@ -122,7 +122,11 @@ class GlassActivity : AppCompatActivity() {
             requireViewById<MaterialSwitch>(target.control).apply {
                 isChecked = if (target == TargetOption.LOCK_SCREEN) GlassAppearance.lockScreenEnabled(prefs)
                     else prefs.getBoolean(target.key, false)
-                isEnabled = target == TargetOption.CAPTURE || GlassTargets.canCheckSystemGlass() || !supported
+                isEnabled = !supported || when (target) {
+                    TargetOption.CAPTURE -> GlassTargets.supportsCaptureGlass()
+                    TargetOption.HOME -> GlassTargets.canCheckHomeGlass()
+                    else -> GlassTargets.canCheckSystemGlass()
+                }
             }
         }
         val systemApps = requireViewById<MaterialSwitch>(R.id.glass_system_apps)

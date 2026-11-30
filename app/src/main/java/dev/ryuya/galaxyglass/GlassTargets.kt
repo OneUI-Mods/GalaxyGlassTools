@@ -14,6 +14,9 @@ internal object GlassTargets {
         "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZJC_SJP1BZJC:user/release-keys"
     val HOSTS = setOf(LAUNCHER, SYSTEM_UI, CAPTURE)
 
+    fun canCheckHomeGlass() = Build.VERSION.SDK_INT in 36..37 &&
+        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+
     fun canCheckSystemGlass() = Build.VERSION.SDK_INT == 37 && Build.MANUFACTURER.equals("samsung", ignoreCase = true)
 
     fun supportsSystemGlass() = Build.VERSION.SDK_INT == 37 &&

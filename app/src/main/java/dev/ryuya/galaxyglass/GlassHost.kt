@@ -30,6 +30,7 @@ internal class GlassHost(
     private val briefOnly: Boolean = false,
     private val systemSurfacesOnly: Boolean = false,
     private val homeEdgeOnly: Boolean = false,
+    private val dockContract: GlassDockContract? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = BackgroundExecutors.serial("OneUiGlassConfig")
@@ -85,7 +86,7 @@ internal class GlassHost(
     @RequiresApi(33)
     fun stateForReload(): Array<Any?> = arrayOf(systemSurfaces?.stateForReload(),
         edgeSettings?.stateForReload(), homeActivity, dock?.stateForReload(),
-        quick?.stateForReload(), volumePlugin?.stateForReload(), appearance.stateForReload())
+        quick?.stateForReload(), volumePlugin?.stateForReload(), appearance.stateForReload(), dockContract != null)
 
     @RequiresApi(33)
     fun close() {
@@ -108,7 +109,10 @@ internal class GlassHost(
 
     fun start(previous: Array<*>? = null, ready: (() -> Unit)? = null) {
         onReady = ready
-        if (Build.VERSION.SDK_INT < 33 || !GlassTargets.canCheckSystemGlass()) return
+        if (Build.VERSION.SDK_INT < 33) return
+        if (dockContract != null) {
+            if (!GlassTargets.canCheckHomeGlass()) return
+        } else if (!GlassTargets.canCheckSystemGlass()) return
         if (homeEdgeOnly) {
             edgeSettings = GlassLauncherControls(app, loader, {
                 if (appearance.home && keyguard?.isKeyguardLocked == false) appearance.strength else 0
@@ -341,7 +345,7 @@ internal class GlassHost(
         } else if (!systemUi && !homeEdgeOnly) {
             update(GlassAppearance.HOME, next.home, dock != null) {
                 dock = GlassHomeSurfaces(app, loader, main, worker, { if (appearance.home) appearance.strength else 0 },
-                    ::isNight, material, { markDrawn(GlassAppearance.HOME) }, ::reportSurface)
+                    ::isNight, material, { markDrawn(GlassAppearance.HOME) }, ::reportSurface, dockContract)
                 homeActivity.get()?.takeUnless(Activity::isDestroyed)?.let { dock?.find(it.window.decorView) }
                 dock?.reconnect(reconnectHomeControls)
                 reconnectHomeControls = null

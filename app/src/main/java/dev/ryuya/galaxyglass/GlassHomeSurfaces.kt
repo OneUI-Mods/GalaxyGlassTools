@@ -20,26 +20,35 @@ internal class GlassHomeSurfaces(
     private val material: GlassMaterial,
     private val onDrawn: () -> Unit,
     onSurface: (String, GlassSurfaceStage) -> Unit,
+    dockContract: GlassDockContract? = null,
 ) {
-    private val container = DexSymbols.findClass(
-        "com.honeyspace.ui.honeypots.hotseat.presentation.HotseatContainer", false, loader,
-    ).asSubclass(ViewGroup::class.java)
-    private val dock = CompactGlassDock(context, loader, main, worker, level, dark, material, onDrawn)
-    private val folderIcons = runCatching { GlassFolderIcons(loader, level, dark, material, onDrawn) }.onFailure {
-        HookEntry.log("GLASS_FOLDER_ICONS_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}")
-    }.getOrNull()
-    private val folderBackdrop = runCatching {
-        GlassFolderBackdrop(loader, level, dark, material, onDrawn)
-    }.onFailure {
-        HookEntry.log("GLASS_FOLDER_LENS_UNAVAILABLE ${it.javaClass.simpleName}")
-    }.getOrNull()
-    private val controls = GlassLauncherControls(context, loader, level, dark, material, onDrawn, onSurface)
-
-    init {
+    private val setup = dockContract?.setup ?: run {
+        val container = DexSymbols.findClass(
+            "com.honeyspace.ui.honeypots.hotseat.presentation.HotseatContainer", false, loader,
+        ).asSubclass(ViewGroup::class.java)
         val model = DexSymbols.findClass(
             "com.honeyspace.ui.honeypots.hotseat.viewmodel.HotseatViewModel", false, loader,
         )
-        ModernHook.aroundMethod(container.getDeclaredMethod("setup", model)) { chain ->
+        container.getDeclaredMethod("setup", model)
+    }
+    private val container = setup.declaringClass.asSubclass(ViewGroup::class.java)
+    private val dock = CompactGlassDock(context, loader, main, worker, level, dark, material, onDrawn, dockContract)
+    private val folderIcons = if (dockContract == null) {
+        runCatching { GlassFolderIcons(loader, level, dark, material, onDrawn) }.onFailure {
+            HookEntry.log("GLASS_FOLDER_ICONS_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrNull()
+    } else null
+    private val folderBackdrop = if (dockContract == null) {
+        runCatching { GlassFolderBackdrop(loader, level, dark, material, onDrawn) }.onFailure {
+            HookEntry.log("GLASS_FOLDER_LENS_UNAVAILABLE ${it.javaClass.simpleName}")
+        }.getOrNull()
+    } else null
+    private val controls = if (dockContract == null) {
+        GlassLauncherControls(context, loader, level, dark, material, onDrawn, onSurface)
+    } else null
+
+    init {
+        ModernHook.aroundMethod(setup) { chain ->
             val result = chain.proceed()
             val view = chain.thisObject as ViewGroup
             safely { dock.watch(view) }
@@ -53,19 +62,19 @@ internal class GlassHomeSurfaces(
         if (isHomeWidgetBoundary(root)) return
         if (root.javaClass == container) dock.watch(root as ViewGroup)
         folderBackdrop?.find(root)
-        controls.find(root)
+        controls?.find(root)
         if (root is ViewGroup) for (index in 0 until root.childCount) scan(root.getChildAt(index))
     }
 
     fun idleForHotReload() = folderIcons?.idleForHotReload() != false &&
         folderBackdrop?.idleForHotReload() != false
 
-    fun stateForReload() = controls.stateForReload()
+    fun stateForReload() = controls?.stateForReload()
 
-    fun reconnect(saved: Any?) = controls.reconnect(saved)
+    fun reconnect(saved: Any?) = controls?.reconnect(saved)
 
     fun close() {
-        for (retire in listOf<() -> Unit>(dock::close, { folderBackdrop?.close() }, controls::close)) {
+        for (retire in listOf<() -> Unit>(dock::close, { folderBackdrop?.close() }, { controls?.close() })) {
             runCatching(retire).onFailure { HookEntry.log("GLASS_HOME_RETIRE ${it.javaClass.simpleName}") }
         }
     }
@@ -74,7 +83,7 @@ internal class GlassHomeSurfaces(
         dock.refresh()
         folderIcons?.refresh()
         folderBackdrop?.refresh()
-        controls.refresh()
+        controls?.refresh()
     }
 
     fun wallpaperChanged() = dock.wallpaperChanged()

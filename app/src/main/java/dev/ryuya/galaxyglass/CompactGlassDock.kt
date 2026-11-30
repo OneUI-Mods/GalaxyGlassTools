@@ -33,11 +33,13 @@ internal class CompactGlassDock(
     private val dark: () -> Boolean,
     private val material: GlassMaterial,
     private val onDrawn: () -> Unit,
+    contract: GlassDockContract? = null,
 ) {
-    private val iconView = DexSymbols.findClass("com.honeyspace.ui.common.iconview.IconViewImpl", false, loader)
-    private val iconCenter = iconView.getMethod("getCenterPosition")
-    private val iconStyle = iconView.getMethod("getItemStyle")
-    private val itemSize = iconStyle.returnType.getMethod("getItemSize")
+    private val iconView = contract?.iconCenter?.declaringClass
+        ?: DexSymbols.findClass("com.honeyspace.ui.common.iconview.IconViewImpl", false, loader)
+    private val iconCenter = contract?.iconCenter ?: iconView.getMethod("getCenterPosition")
+    private val iconStyle = contract?.iconStyle ?: iconView.getMethod("getItemStyle")
+    private val itemSize = contract?.itemSize ?: iconStyle.returnType.getMethod("getItemSize")
     private val holders = WeakHashMap<ViewGroup, Dock>()
     private val nativeBlur = runCatching { NativeBlur() }.getOrNull()
     private val wallpaperReader = runCatching { GlassDockWallpaper.Reader(context) }.onFailure {
