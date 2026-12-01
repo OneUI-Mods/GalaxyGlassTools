@@ -149,7 +149,7 @@ class HookEntry : XposedModule() {
                 if (!GlassHookDispatch.stop { param.setSavedInstanceState(state) })
                     return@handOff false
                 reconnectState = null
-                DexSymbols.detachObserver()
+                DexSymbols.cancelPendingPreparation()
                 return@handOff true
             }
             if (host?.readyForHotReload() == false || helper?.idleForHotReload() == false)
@@ -162,7 +162,7 @@ class HookEntry : XposedModule() {
                 }) return@handOff false
             host?.close()
             if (Build.VERSION.SDK_INT >= 33) helper?.close()
-            if (helper != null) DexSymbols.detachObserver()
+            if (helper != null) DexSymbols.cancelPendingPreparation()
             appearanceHost = null
             guardMark?.let(main::removeCallbacks)
             guardMark = null

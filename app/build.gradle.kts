@@ -25,8 +25,8 @@ android {
         applicationId = "dev.ryuya.galaxyglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 70
-        versionName = "0.4.46"
+        versionCode = 71
+        versionName = "0.4.47"
     }
     signingConfigs {
         if (!distributionProperties.isEmpty)
