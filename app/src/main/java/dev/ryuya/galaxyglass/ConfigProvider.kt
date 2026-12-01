@@ -42,6 +42,7 @@ class ConfigProvider : ContentProvider() {
                 val key = "$host.$feature"
                 app.getSharedPreferences("host_status", Context.MODE_PRIVATE).edit()
                     .putString("$key.state", state)
+                    .putString("$key.detail", data.getString("detail").orEmpty().take(512))
                     .putInt("$key.boot", Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1))
                     .putInt("$key.version", data.getInt("version"))
                     .apply()

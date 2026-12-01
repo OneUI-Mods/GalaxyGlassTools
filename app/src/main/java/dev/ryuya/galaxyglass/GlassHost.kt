@@ -496,6 +496,7 @@ internal class GlassHost(
     }
 
     private fun update(feature: String, enabled: Boolean, installed: Boolean, install: () -> Unit) {
+        var detail = ""
         val state = when {
             !enabled || appearance.strength == 0 -> {
                 drawn.remove(feature)
@@ -509,15 +510,17 @@ internal class GlassHost(
                 "READY"
             } catch (error: Exception) {
                 unavailable += feature
-                HookEntry.log("GLASS_UNSUPPORTED $feature ${error.javaClass.simpleName}: ${error.message}")
+                detail = "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                HookEntry.log("GLASS_UNSUPPORTED $feature $detail")
                 "UNSUPPORTED"
             } catch (error: LinkageError) {
                 unavailable += feature
-                HookEntry.log("GLASS_UNSUPPORTED $feature ${error.javaClass.simpleName}")
+                detail = error.javaClass.simpleName
+                HookEntry.log("GLASS_UNSUPPORTED $feature $detail")
                 "UNSUPPORTED"
             }
         }
-        publish(feature, state)
+        publish(feature, state, detail)
     }
 
     private fun markDrawn(feature: String) {

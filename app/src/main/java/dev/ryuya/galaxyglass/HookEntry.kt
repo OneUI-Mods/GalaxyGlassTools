@@ -149,6 +149,7 @@ class HookEntry : XposedModule() {
                 if (!GlassHookDispatch.stop { param.setSavedInstanceState(state) })
                     return@handOff false
                 reconnectState = null
+                DexSymbols.detachObserver()
                 return@handOff true
             }
             if (host?.readyForHotReload() == false || helper?.idleForHotReload() == false)
@@ -200,25 +201,42 @@ class HookEntry : XposedModule() {
         onModuleLoaded(param)
         reconnectState = state
         check(MainThreadReload.run(main) {
-            val guard = if (captureTarget) CrashGuard.resume(app)
-                else if (process == LAUNCHER || process == SYSTEM_UI) CrashGuard.resume(app)
-                else CrashGuard.resumeAppearanceHelper(app, process)
-            check(!guard.blocked()) { "Glass startup protection is active" }
-            val deadline = state.getOrNull(3) as? Long ?: 0L
-            if (captureTarget) {
-                installCapture(app, loader, state.getOrNull(2))
-            } else {
-                val appearanceState = state.getOrNull(2) as? Array<*>
-                val dock = if (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true) {
-                    GlassDockContract.bind(loader)
-                } else null
-                if (dock == null && process != "$LAUNCHER:cocktailsettings") DexSymbols.configure(app)
-                installAppearanceHost(app, loader, appearanceState, ::reportHotUpdate, dockContract = dock)
+            val install = {
+                val guard = if (captureTarget) CrashGuard.resume(app)
+                    else if (process == LAUNCHER || process == SYSTEM_UI) CrashGuard.resume(app)
+                    else CrashGuard.resumeAppearanceHelper(app, process)
+                check(!guard.blocked()) { "Glass startup protection is active" }
+                val deadline = state.getOrNull(3) as? Long ?: 0L
+                if (captureTarget) {
+                    installCapture(app, loader, state.getOrNull(2))
+                } else {
+                    val appearanceState = state.getOrNull(2) as? Array<*>
+                    val dock = if (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true) {
+                        GlassDockContract.bind(loader)
+                    } else null
+                    installAppearanceHost(app, app.classLoader, appearanceState, ::reportHotUpdate, dockContract = dock)
+                }
+                if (deadline > 0) scheduleCaptureHealth(guard, deadline)
+                param.oldHookHandles.forEach { it.unhook() }
+                if (captureTarget) reportHotUpdate()
+                reconnectState = null
             }
-            if (deadline > 0) scheduleCaptureHealth(guard, deadline)
-            param.oldHookHandles.forEach { it.unhook() }
-            if (captureTarget) reportHotUpdate()
-            reconnectState = null
+            if (captureTarget || process == "$LAUNCHER:cocktailsettings" ||
+                (app.packageName == LAUNCHER && Build.VERSION.SDK_INT < 37)
+            ) {
+                install()
+            } else {
+                DexSymbols.whenDiscovered(app) {
+                    if (reconnectState !== state) return@whenDiscovered
+                    try {
+                        install()
+                    } catch (error: Exception) {
+                        log("GLASS_HOT_RELOAD_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
+                    } catch (error: LinkageError) {
+                        log("GLASS_HOT_RELOAD_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
+                    }
+                }
+            }
             true
         }) { "Glass host main thread was unavailable" }
     }
