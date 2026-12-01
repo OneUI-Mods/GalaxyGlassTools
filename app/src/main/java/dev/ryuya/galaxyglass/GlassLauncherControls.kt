@@ -246,6 +246,7 @@ internal class GlassLauncherControls(
             result
         }
         optionAccess[popup] = access
+        optionTitleAccess[access.title.type] = access.editText
         quickOptionType = popup
     }
 
@@ -267,11 +268,7 @@ internal class GlassLauncherControls(
             check(returnType == Boolean::class.javaPrimitiveType && !Modifier.isStatic(modifiers))
         }
 
-        init {
-            val editText = title.type.getMethod("getTitleEditText")
-            check(TextView::class.java.isAssignableFrom(editText.returnType) &&
-                !Modifier.isStatic(editText.modifiers))
-        }
+        val editText = titleEditTextGetter(title.type)
     }
 
     private fun quickOptionAccess(popup: View): QuickOptionAccess =
@@ -882,7 +879,7 @@ internal class GlassLauncherControls(
         private fun updateFolderTitle(host: View, strength: Int) {
             val header = host as? LinearLayout ?: return
             val getLabel = optionTitleAccess.getOrPut(header.javaClass) {
-                header.javaClass.getMethod("getTitleEditText")
+                titleEditTextGetter(header.javaClass)
             }
             val label = getLabel.invoke(header) as? TextView ?: return
             if (label.parent !== header) return
@@ -979,6 +976,18 @@ internal class GlassLauncherControls(
     }
 
     companion object {
+        private fun titleEditTextGetter(type: Class<*>): java.lang.reflect.Method {
+            // One UI 7 uses a different accessor for the same editable title view.
+            val getter = try {
+                type.getMethod("getTitleEditText")
+            } catch (_: NoSuchMethodException) {
+                type.getMethod("getFolderTitleText")
+            }
+            check(getter.returnType.name == "com.honeyspace.ui.common.quickoption.QuickOptionTitleEditText" &&
+                TextView::class.java.isAssignableFrom(getter.returnType) && !Modifier.isStatic(getter.modifiers))
+            return getter
+        }
+
         private val diagnosticNames = Role.entries.mapTo(mutableSetOf()) { it.tag }
         private val secondaryDisplayRoles = setOf(
             Role.DEX_CONTEXT_MENU, Role.DEX_WELLBEING, Role.TASKBAR, Role.TASKBAR_TIPS,

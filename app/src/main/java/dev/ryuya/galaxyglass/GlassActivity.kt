@@ -87,7 +87,8 @@ class GlassActivity : AppCompatActivity() {
         GlassSettings.migrate(this)
         val prefs = getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE)
         statePrefs = getSharedPreferences("host_status", Context.MODE_PRIVATE)
-        val supported = GlassTargets.supportsCaptureGlass() || GlassTargets.canCheckSystemGlass()
+        val supported = GlassTargets.canCheckHomeGlass() || GlassTargets.supportsCaptureGlass() ||
+            GlassTargets.canCheckSystemGlass()
         bindAppearanceAndTargets(prefs, supported)
         bindManagement(supported)
         bindPages(Page.entries.getOrElse(state?.getInt(STATE_PAGE) ?: 0) { Page.APPEARANCE })
@@ -132,8 +133,10 @@ class GlassActivity : AppCompatActivity() {
         val systemApps = requireViewById<MaterialSwitch>(R.id.glass_system_apps)
         systemApps.isChecked = prefs.getBoolean(ApplicationGlassConfig.SYSTEM_SWITCH, true)
         scopeStatus = requireViewById(R.id.glass_system_app_scope_status)
-        requireViewById<View>(R.id.glass_system_app_scope).setOnClickListener {
-            updateSystemAppScope(request = true)
+        systemApps.isEnabled = GlassTargets.canCheckApplicationGlass()
+        requireViewById<View>(R.id.glass_system_app_scope).apply {
+            isEnabled = systemApps.isEnabled
+            setOnClickListener { updateSystemAppScope(request = true) }
         }
         requireViewById<TextView>(R.id.glass_preview_notice).apply {
             visibility = if (supported) View.GONE else View.VISIBLE
@@ -195,7 +198,9 @@ class GlassActivity : AppCompatActivity() {
 
         fun publishAppearance() {
             if (supported) contentResolver.notifyChange(ConfigProvider.URI, null)
-            FrameworkServiceConnection.publishApplicationGlassConfig(this)
+            if (GlassTargets.canCheckApplicationGlass()) {
+                FrameworkServiceConnection.publishApplicationGlassConfig(this)
+            }
         }
 
         master.setOnCheckedChangeListener { _, enabled ->
@@ -251,6 +256,7 @@ class GlassActivity : AppCompatActivity() {
             when {
                 !supported -> R.string.glass_preview_only
                 GlassSettings.pending(this) -> R.string.glass_migration_pending
+                !GlassTargets.canCheckApplicationGlass() -> R.string.glass_requirements_home_only
                 else -> R.string.glass_requirements
             },
         )
@@ -265,6 +271,7 @@ class GlassActivity : AppCompatActivity() {
     }
 
     private fun updateSystemAppScope(request: Boolean) {
+        if (!GlassTargets.canCheckApplicationGlass()) return
         val status = scopeStatus ?: return
         val generation = ++scopeGeneration
         FrameworkServiceConnection.applicationScope(this, request) { result ->
@@ -287,6 +294,9 @@ class GlassActivity : AppCompatActivity() {
     private fun bindReloadButtons() {
         val buttons = TargetReload.Target.entries.associateWith { requireViewById<MaterialButton>(it.button) }
         val available = buttons.keys.associateWith { target ->
+            if (target == TargetReload.Target.CAPTURE && !GlassTargets.supportsCaptureGlass()) {
+                return@associateWith false
+            }
             try {
                 val app = packageManager.getApplicationInfo(target.packageName, PackageManager.ApplicationInfoFlags.of(0))
                 app.enabled

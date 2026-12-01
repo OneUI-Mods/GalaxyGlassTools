@@ -73,8 +73,8 @@ class HookEntry : XposedModule() {
             val app = chain.thisObject as Application
             if (app.packageName == target) HostStartupGate.whenUnlocked(app) { activity ->
                 runCatching {
-                    val dockOnAndroid16 = target == LAUNCHER && Build.VERSION.SDK_INT == 36
-                    if (!capture && !homeEdge && !dockOnAndroid16) DexSymbols.configure(app)
+                    val homeDockAndMenu = target == LAUNCHER && Build.VERSION.SDK_INT in 35..36
+                    if (!capture && !homeEdge && !homeDockAndMenu) DexSymbols.configure(app)
                     val guard = when {
                         helper -> CrashGuard.enterSystemUiAppearanceHelper(app, process)
                         homeEdge -> CrashGuard.enterApplicationGlass(app, process)
@@ -111,7 +111,7 @@ class HookEntry : XposedModule() {
                             when {
                                 homeEdge -> attach()
                                 reviewed -> DexSymbols.whenPrepared(app) { attach() }
-                                dockOnAndroid16 -> attachDock()
+                                homeDockAndMenu -> attachDock()
                                 else -> DexSymbols.whenDiscovered(app) {
                                     if (DexSymbols.provenTarget(param.classLoader)) attach() else attachDock()
                                 }
@@ -177,7 +177,7 @@ class HookEntry : XposedModule() {
         val app = requireNotNull(state.getOrNull(0) as? Application)
         val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
         if (state.getOrNull(4) == true) {
-            check(ApplicationGlassTargets.includes(app.applicationInfo))
+            check(GlassTargets.canCheckApplicationGlass() && ApplicationGlassTargets.includes(app.applicationInfo))
             check(Process.myUid() / 100000 == 0 ||
                 app.getSystemService(UserManager::class.java)?.isManagedProfile == true)
             onModuleLoaded(param)
@@ -284,7 +284,7 @@ class HookEntry : XposedModule() {
 
     /** Returns false when this process gets no hook at all. */
     private fun attachApplicationGlass(param: PackageReadyParam): Boolean {
-        if (process == "system" || process == "system_server" ||
+        if (!GlassTargets.canCheckApplicationGlass() || process == "system" || process == "system_server" ||
             !ApplicationGlassTargets.includes(param.applicationInfo) || apiVersion < 102 ||
             frameworkProperties and XposedInterface.PROP_CAP_REMOTE == 0L) return false
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)

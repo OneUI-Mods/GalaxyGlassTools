@@ -12,6 +12,7 @@
     <string name="glass_tint">유리 색조</string>
     <string name="glass_tint_hint">왼쪽은 더 투명하고 오른쪽은 색조가 더 짙습니다.</string>
     <string name="glass_preview">유리 효과 미리보기</string>
+    <string name="glass_requirements_home_only">Android 15에서는 Xposed 관리자에서 One UI 홈을 활성화한 다음 홈을 다시 열면 독과 길게 누르기 메뉴에 유리 효과가 적용됩니다.</string>
     <string name="glass_requirements">실험 기능입니다. 타일 설정을 변경한 후 빠른 설정을 다시 여세요. Vector에서 SystemUI 또는 One UI 홈을 활성화하세요.</string>
     <string name="glass_preview_only">이 기기에서는 미리보기만 가능합니다. 실제 적용은 One UI 9 BZI9가 설치된 SM-S948Q에서 지원됩니다.</string>
     <string name="glass_status_line">%1$s · %2$s</string>

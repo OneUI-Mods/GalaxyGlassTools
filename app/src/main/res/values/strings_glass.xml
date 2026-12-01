@@ -12,6 +12,7 @@
     <string name="glass_tint">Glass tint</string>
     <string name="glass_tint_hint">More transparent on the left, more tinted on the right.</string>
     <string name="glass_preview">Glass appearance preview</string>
+    <string name="glass_requirements_home_only">On Android 15, enable One UI Home in your Xposed manager and reopen Home to apply glass to the dock and long-press menu.</string>
     <string name="glass_requirements">Enable the three target apps in your Xposed manager and reload their processes to apply glass effects.</string>
     <string name="glass_preview_only">Preview only on this device. The live effect requires SM-S948Q with One UI 9 build BZI9.</string>
     <string name="glass_status_line">%1$s · %2$s</string>

@@ -12,6 +12,7 @@
     <string name="glass_tint">玻璃着色</string>
     <string name="glass_tint_hint">向左更透明，向右颜色更浓。</string>
     <string name="glass_preview">玻璃效果预览</string>
+    <string name="glass_requirements_home_only">在 Android 15 上，请在 Xposed 管理器中为 One UI 主屏幕启用模块，然后重新打开主屏幕，为底部固定栏和长按菜单应用玻璃效果。</string>
     <string name="glass_requirements">实验功能。更改磁贴设置后，请重新打开快捷设置面板。在 Vector 中为相应界面启用 SystemUI 或 One UI 主屏幕。</string>
     <string name="glass_preview_only">此设备仅支持预览。实际应用需要运行 One UI 9 BZI9 的 SM-S948Q。</string>
     <string name="glass_status_line">%1$s · %2$s</string>

@@ -1,6 +1,6 @@
 # Galaxy Glass Tools
 
-この試験版はAndroid 16（API 36）以降にインストールできます。Android 16のGalaxyでは、One UIホームのドック・長押しメニューとSamsung Captureの対応を試験しています。
+この試験版はAndroid 15（API 35）以降にインストールできます。Android 15のGalaxyではOne UIホームのドックと長押しメニュー、Android 16のGalaxyではこれらに加えてSamsung Captureに試験対応しています。
 
 [English](README.en.md) · [開発者向け](docs/development.md)
 

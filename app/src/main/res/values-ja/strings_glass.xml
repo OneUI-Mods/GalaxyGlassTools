@@ -12,6 +12,7 @@
     <string name="glass_tint">ガラスの着色</string>
     <string name="glass_tint_hint">左ほど透明に、右ほど色が濃くなります。</string>
     <string name="glass_preview">ガラス効果のプレビュー</string>
+    <string name="glass_requirements_home_only">Android 15では、VectorなどでOne UIホームを有効にし、ホームを再読み込みすると、ドックと長押しメニューにガラス効果が適用されます。</string>
     <string name="glass_requirements">VectorなどでSystemUI・One UIホーム・Samsung Captureを有効にし、各プロセスを再読み込みしてください。</string>
     <string name="glass_preview_only">この端末ではプレビューのみ利用できます。実際の画面への適用にはSM-S948QのOne UI 9 BZI9が必要です。</string>
     <string name="glass_status_line">%1$s · %2$s</string>
