@@ -27,7 +27,7 @@
             android:layout_marginTop="12dp"
             android:visibility="gone" />
 
-        <dev.ryuya.galaxyglass.GlassPreview
+        <net.ryuya_dev.galaxyglass.GlassPreview
             android:id="@+id/glass_preview"
             android:layout_width="match_parent"
             android:layout_height="200dp"

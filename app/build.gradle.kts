@@ -15,18 +15,18 @@ val distributionProperties =
     }
 
 android {
-    namespace = "dev.ryuya.galaxyglass"
+    namespace = "net.ryuya_dev.galaxyglass"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion = "37.0.0"
     buildFeatures { buildConfig = true }
     defaultConfig {
-        applicationId = "dev.ryuya.galaxyglass"
+        applicationId = "net.ryuya_dev.galaxyglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 71
-        versionName = "0.4.47"
+        versionCode = 72
+        versionName = "0.4.48"
     }
     signingConfigs {
         if (!distributionProperties.isEmpty)

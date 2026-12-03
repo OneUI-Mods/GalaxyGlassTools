@@ -8,7 +8,7 @@
         <package android:name="com.sec.android.app.launcher"/>
         <package android:name="com.samsung.android.app.smartcapture"/>
         <package android:name="com.samsung.android.soundassistant"/>
-        <provider android:authorities="dev.ryuya.oneuihometweaks.config;dev.ryuya.galaxycapture.config"/>
+        <provider android:authorities="net.ryuya_dev.oneuihometweaks.config;net.ryuya_dev.galaxycapture.config"/>
     </queries>
     <application android:name=".ModuleApplication" android:label="@string/glass_title"
         android:description="@string/glass_requirements"
