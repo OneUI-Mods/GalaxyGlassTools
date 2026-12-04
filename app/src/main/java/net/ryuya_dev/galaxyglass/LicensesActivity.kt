@@ -192,20 +192,35 @@ internal fun AppCompatActivity.licenseScreen(title: String): LinearLayout {
         setNavigationContentDescription(R.string.back)
         setNavigationOnClickListener { finish() }
     }, LinearLayout.LayoutParams(-1, licenseDp(56)))
-    setContentView(root)
+    val frame = android.widget.FrameLayout(this)
+        frame.addView(
+            root,
+            android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER_HORIZONTAL),
+        )
+        val maximumWidth = (720 * resources.displayMetrics.density).toInt()
+        frame.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
+            val available = right - left - view.paddingLeft - view.paddingRight
+            val width = if (available > maximumWidth) maximumWidth else -1
+            val params = root.layoutParams
+            if (params.width != width) {
+                params.width = width
+                root.requestLayout()
+            }
+        }
+        setContentView(frame)
     val surface = MaterialColors.getColor(root, com.google.android.material.R.attr.colorSurface)
     val useDarkIcons = ColorUtils.calculateLuminance(surface) > 0.5
     WindowCompat.getInsetsController(window, root).apply {
         isAppearanceLightStatusBars = useDarkIcons
         isAppearanceLightNavigationBars = useDarkIcons
     }
-    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+    ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
         val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
         view.setPadding(safe.left, safe.top, safe.right, max(safe.bottom, ime.bottom))
         WindowInsetsCompat.CONSUMED
     }
-    ViewCompat.requestApplyInsets(root)
+    ViewCompat.requestApplyInsets(frame)
     return root
 }
 

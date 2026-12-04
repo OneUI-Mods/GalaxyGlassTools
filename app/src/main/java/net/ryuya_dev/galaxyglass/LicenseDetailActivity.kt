@@ -50,7 +50,7 @@ class LicenseDetailActivity : AppCompatActivity() {
         }
         content.addView(licenseText(fullText).apply {
             setTextIsSelectable(true)
-            setLineSpacing(licenseDp(3).toFloat(), 1f)
+            setLineSpacing(licenseDp(4).toFloat(), 1f)
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = licenseDp(16) })
         scroll.post { scroll.scrollTo(0, state?.getInt(SCROLL) ?: 0) }
         scrollView = scroll

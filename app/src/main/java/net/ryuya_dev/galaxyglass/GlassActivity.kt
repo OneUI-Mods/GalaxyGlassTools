@@ -353,8 +353,20 @@ class GlassActivity : AppCompatActivity() {
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.glass_surface_diagnostics)
             .setPositiveButton(android.R.string.ok, null)
-        if (rows.isEmpty()) dialog.setMessage(R.string.glass_surface_diagnostics_empty)
-        else dialog.setItems(rows.toTypedArray(), null)
+        if (rows.isEmpty()) {
+            dialog.setMessage(R.string.glass_surface_diagnostics_empty)
+        } else {
+            val density = resources.displayMetrics.density
+            val inset = (24 * density).toInt()
+            val content = com.google.android.material.textview.MaterialTextView(this).apply {
+                text = rows.joinToString("\n\n")
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                setTextIsSelectable(true)
+                setLineSpacing(4 * density, 1f)
+                setPaddingRelative(inset, inset / 2, inset, inset / 2)
+            }
+            dialog.setView(android.widget.ScrollView(this).apply { addView(content) })
+        }
         dialog.show()
     }
 
