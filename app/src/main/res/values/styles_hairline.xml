@@ -141,9 +141,13 @@
         <item name="strokeColor">?attr/colorOutline</item>
     </style>
 
+    <!-- Start-aligned and pulled into the eyebrow text column (G6/G9 review fix). -->
     <style name="GlassHairlineLink" parent="Widget.Material3.Button.TextButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">-8dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:textAlignment">viewStart</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>

@@ -9,7 +9,7 @@
         <TextView
             android:id="@+id/glass_targets_notice"
             style="@style/GlassSettingsSupporting"
-            android:layout_marginBottom="4dp"
+            android:layout_marginBottom="12dp"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:lineSpacingExtra="2dp"
