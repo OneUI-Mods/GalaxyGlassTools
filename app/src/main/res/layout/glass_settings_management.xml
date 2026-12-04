@@ -4,51 +4,53 @@
     style="@style/GlassSettingsPage"
     android:visibility="gone">
 
-    <LinearLayout style="@style/GlassSettingsContent">
+    <LinearLayout style="@style/GlassHairlineContent">
 
-        <com.google.android.material.card.MaterialCardView style="@style/GlassSettingsCard">
-            <LinearLayout style="@style/GlassSettingsCardContent">
+        <TextView
+            style="@style/GlassHairlineEyebrow"
+            android:layout_marginTop="4dp"
+            android:accessibilityHeading="true"
+            android:text="@string/glass_settings_device" />
 
-                <TextView
-                    style="@style/GlassSettingsHeading"
-                    android:accessibilityHeading="true"
-                    android:textAppearance="@style/TextAppearance.Material3.TitleSmall"
-                    android:textColor="?attr/colorPrimary"
-                    android:text="@string/glass_settings_device" />
+        <com.google.android.material.card.MaterialCardView style="@style/GlassHairlineCard">
+            <LinearLayout
+                style="@style/GlassHairlineCardBody"
+                android:paddingTop="16dp"
+                android:paddingEnd="20dp">
 
                 <TextView
                     android:id="@+id/glass_requirements"
                     style="@style/GlassSettingsSupporting"
-                    android:layout_marginTop="8dp"
-                    android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
-                    android:textColor="?attr/colorOnSurfaceVariant" />
+                    android:lineSpacingExtra="3dp"
+                    android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
+                    android:textColor="?attr/colorOnSurface" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/glass_surface_diagnostics"
-                    style="@style/GlassSettingsAction"
-                    android:layout_marginTop="8dp"
+                    style="@style/GlassHairlineActionOutlined"
+                    android:layout_marginTop="12dp"
                     android:text="@string/glass_surface_diagnostics"
                     android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <com.google.android.material.card.MaterialCardView
-            style="@style/GlassSettingsCard"
-            android:layout_marginTop="12dp">
+        <TextView
+            style="@style/GlassHairlineEyebrow"
+            android:accessibilityHeading="true"
+            android:text="@string/glass_reload_title" />
 
-            <LinearLayout style="@style/GlassSettingsCardContent">
+        <com.google.android.material.card.MaterialCardView style="@style/GlassHairlineCard">
 
-                <TextView
-                    style="@style/GlassSettingsHeading"
-                    android:accessibilityHeading="true"
-                    android:textAppearance="@style/TextAppearance.Material3.TitleSmall"
-                    android:textColor="?attr/colorPrimary"
-                    android:text="@string/glass_reload_title" />
+            <LinearLayout
+                style="@style/GlassHairlineCardBody"
+                android:paddingTop="16dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="18dp">
 
                 <TextView
                     android:id="@+id/glass_reload_status"
                     style="@style/GlassSettingsSupporting"
-                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="3dp"
                     android:accessibilityLiveRegion="polite"
                     android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
                     android:textColor="?attr/colorOnSurfaceVariant"
@@ -56,13 +58,13 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/glass_reload_home"
-                    style="@style/GlassSettingsAction"
-                    android:layout_marginTop="8dp"
+                    style="@style/GlassHairlineActionTonal"
+                    android:layout_marginTop="14dp"
                     android:text="@string/glass_reload_home" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/glass_reload_capture"
-                    style="@style/GlassSettingsAction"
+                    style="@style/GlassHairlineActionOutlined"
                     android:layout_marginTop="8dp"
                     android:text="@string/glass_reload_capture" />
             </LinearLayout>
@@ -70,13 +72,8 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/glass_licenses"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="48dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            style="@style/GlassHairlineLink"
+            android:layout_marginTop="12dp"
             android:text="@string/license_title" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

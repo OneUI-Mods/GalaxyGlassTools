@@ -4,29 +4,30 @@
     android:id="@+id/glass_appearance_page"
     style="@style/GlassSettingsPage">
 
-    <LinearLayout style="@style/GlassSettingsContent">
+    <LinearLayout style="@style/GlassHairlineContent">
 
-        <com.google.android.material.card.MaterialCardView
-            style="@style/GlassSettingsCard"
-            app:cardBackgroundColor="?attr/colorPrimaryContainer">
+        <com.google.android.material.card.MaterialCardView style="@style/GlassHairlineMasterCard">
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/glass_enabled"
                 style="@style/GlassSettingsSwitch"
-                android:minHeight="64dp"
+                android:minHeight="56dp"
                 android:paddingStart="18dp"
-                android:paddingEnd="18dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
                 android:text="@string/glass_enabled"
                 android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
-                android:textColor="?attr/colorOnPrimaryContainer" />
+                android:textColor="?attr/colorOnSurface" />
         </com.google.android.material.card.MaterialCardView>
 
         <TextView
             android:id="@+id/glass_preview_notice"
             style="@style/GlassSettingsSupporting"
-            android:layout_marginTop="12dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
+            android:layout_marginTop="10dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:lineSpacingExtra="2dp"
             android:accessibilityLiveRegion="polite"
             android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant"
@@ -34,16 +35,18 @@
 
         <net.ryuya_dev.galaxyglass.GlassPreview
             android:id="@+id/glass_preview"
-            android:layout_width="match_parent"
-            android:layout_height="200dp"
-            android:layout_marginTop="16dp"
+            style="@style/GlassHairlinePreview"
             android:contentDescription="@string/glass_preview" />
 
         <com.google.android.material.card.MaterialCardView
-            style="@style/GlassSettingsCard"
-            android:layout_marginTop="16dp">
+            style="@style/GlassHairlineCard"
+            android:layout_marginTop="12dp">
 
-            <LinearLayout style="@style/GlassSettingsCardContent">
+            <LinearLayout
+                style="@style/GlassHairlineCardBody"
+                android:paddingTop="16dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="18dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -53,79 +56,52 @@
                     android:orientation="horizontal">
 
                     <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
+                        style="@style/GlassHairlineSliderLabel"
                         android:labelFor="@id/glass_strength"
-                        android:text="@string/glass_strength"
-                        android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:text="@string/glass_strength" />
 
                     <TextView
                         android:id="@+id/glass_value"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:importantForAccessibility="no"
-                        android:paddingStart="12dp"
-                        android:textAppearance="@style/TextAppearance.Material3.LabelLarge"
-                        android:textColor="?attr/colorPrimary" />
+                        style="@style/GlassHairlineValue"
+                        android:importantForAccessibility="no" />
                 </LinearLayout>
 
                 <com.google.android.material.slider.Slider
                     android:id="@+id/glass_strength"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    style="@style/GlassHairlineSlider"
                     android:stepSize="5"
                     android:valueFrom="0"
                     android:valueTo="100" />
 
-                <com.google.android.material.divider.MaterialDivider
-                    style="@style/GlassSettingsDivider"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="16dp" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:baselineAligned="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
+                        style="@style/GlassHairlineSliderLabel"
                         android:labelFor="@id/glass_tint"
-                        android:text="@string/glass_tint"
-                        android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
-                        android:textColor="?attr/colorOnSurface" />
+                        android:text="@string/glass_tint" />
 
                     <TextView
                         android:id="@+id/glass_tint_value"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:importantForAccessibility="no"
-                        android:paddingStart="12dp"
-                        android:textAppearance="@style/TextAppearance.Material3.LabelLarge"
-                        android:textColor="?attr/colorPrimary" />
+                        style="@style/GlassHairlineValue"
+                        android:importantForAccessibility="no" />
                 </LinearLayout>
 
                 <com.google.android.material.slider.Slider
                     android:id="@+id/glass_tint"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    style="@style/GlassHairlineSlider"
                     android:stepSize="5"
                     android:valueFrom="0"
                     android:valueTo="100" />
 
                 <TextView
-                    style="@style/GlassSettingsSupporting"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/glass_tint_hint"
-                    android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
-                    android:textColor="?attr/colorOnSurfaceVariant" />
+                    style="@style/GlassHairlineNote"
+                    android:text="@string/glass_tint_hint" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>

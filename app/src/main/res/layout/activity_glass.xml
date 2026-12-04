@@ -7,24 +7,24 @@
     android:background="?attr/colorSurface"
     android:orientation="vertical">
 
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/glass_toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        app:title="@string/glass_title" />
+    <!-- Portrait: title above tabs. Landscape (values-land): title and tabs share one row. -->
+    <LinearLayout style="@style/GlassHairlineHeader">
 
-    <com.google.android.material.tabs.TabLayout
-        android:id="@+id/glass_tabs"
-        style="@style/Widget.Material3.TabLayout"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        app:tabGravity="fill"
-        app:tabMode="auto" />
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/glass_toolbar"
+            style="@style/GlassHairlineTopBar"
+            app:title="@string/glass_title" />
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/glass_tabs"
+            style="@style/GlassHairlineTabs" />
+    </LinearLayout>
 
     <com.google.android.material.divider.MaterialDivider
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:importantForAccessibility="no" />
+        android:importantForAccessibility="no"
+        app:dividerColor="?attr/colorOutlineVariant" />
 
     <FrameLayout
         android:layout_width="match_parent"
