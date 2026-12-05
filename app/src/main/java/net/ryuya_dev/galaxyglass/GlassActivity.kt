@@ -97,6 +97,7 @@ class GlassActivity : AppCompatActivity() {
     private fun bindPages(initialPage: Page) {
         val tabs = requireViewById<TabLayout>(R.id.glass_tabs)
         val pages = Page.entries.associateWith { requireViewById<View>(it.view) }
+        for (pageView in pages.values) capSettingsWidth(pageView)
         for (item in Page.entries) {
             tabs.addTab(tabs.newTab().setText(item.title), false)
         }
@@ -113,6 +114,25 @@ class GlassActivity : AppCompatActivity() {
             override fun onTabReselected(tab: TabLayout.Tab) = Unit
         })
         tabs.getTabAt(initialPage.ordinal)?.select()
+    }
+
+    private fun capSettingsWidth(pageView: View) {
+        val body = (pageView as? android.view.ViewGroup)?.getChildAt(0) as? android.widget.LinearLayout ?: return
+        val maximum = (704 * resources.displayMetrics.density).toInt()
+        body.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val available = right - left - body.paddingLeft - body.paddingRight
+            for (index in 0 until body.childCount) {
+                val row = body.getChildAt(index)
+                if (row.id == R.id.glass_preview) continue
+                val params = row.layoutParams as android.widget.LinearLayout.LayoutParams
+                val width = if (available > maximum) maximum else android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                if (params.width != width) {
+                    params.width = width
+                    params.gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    row.layoutParams = params
+                }
+            }
+        }
     }
 
     private fun bindAppearanceAndTargets(prefs: SharedPreferences, supported: Boolean) {
