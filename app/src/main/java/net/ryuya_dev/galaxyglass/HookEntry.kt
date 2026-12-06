@@ -34,6 +34,10 @@ class HookEntry : XposedModule() {
     private var appearanceHost: GlassHost? = null
     private var applicationGlass: ApplicationGlassHost? = null
     private var applicationGlassApp: Application? = null
+    // 初回Activity/IME起動待ちのシステムアプリもホットリロード引き継ぎ対象にし、拒否連発によるDEXリークを防ぐ。
+    private var pendingApplicationGlassApp: Application? = null
+    private var pendingApplicationLifecycle: Application.ActivityLifecycleCallbacks? = null
+    private var pendingApplicationIme: WeakReference<InputMethodService> = WeakReference(null)
     private var hostApp: Application? = null
     private var hostLoader: ClassLoader? = null
     private var guardMark: Runnable? = null
@@ -140,6 +144,22 @@ class HookEntry : XposedModule() {
                 applicationGlassApp = null
                 return@handOff true
             }
+            val pendingApp = pendingApplicationGlassApp
+            if (pendingApp != null) {
+                val savedIme = pendingApplicationIme.get()
+                if (!GlassHookDispatch.stop {
+                        param.setSavedInstanceState(
+                            arrayOf(pendingApp, pendingApp.classLoader, null, 0L, true, savedIme),
+                        )
+                    }) return@handOff false
+                pendingApplicationLifecycle?.let {
+                    runCatching { pendingApp.unregisterActivityLifecycleCallbacks(it) }
+                }
+                pendingApplicationLifecycle = null
+                pendingApplicationGlassApp = null
+                pendingApplicationIme.clear()
+                return@handOff true
+            }
             val app = hostApp
             val loader = hostLoader
             val host = capture
@@ -184,7 +204,15 @@ class HookEntry : XposedModule() {
             onModuleLoaded(param)
             check(MainThreadReload.run(main) {
                 reconnectState = state
-                val previous = requireNotNull(state.getOrNull(2) as? Array<*>)
+                val previous = state.getOrNull(2) as? Array<*>
+                if (previous == null) {
+                    val savedIme = state.getOrNull(5) as? InputMethodService
+                    prepareApplicationGlass(app, savedIme)
+                    param.oldHookHandles.forEach { it.unhook() }
+                    reconnectState = null
+                    reportHotUpdate()
+                    return@run true
+                }
                 val activity = (previous.firstOrNull() as? WeakReference<*>)?.get() as? Activity
                 installApplicationGlass(app, activity?.takeUnless(Activity::isDestroyed), previous)
                 installInputMethodCreation(app) { applicationGlass?.bindInputMethod(it) }
@@ -309,10 +337,14 @@ class HookEntry : XposedModule() {
         ModernHook.aroundMethod(attach) { chain ->
             val result = chain.proceed()
             val app = chain.thisObject as Application
-            if (app.packageName == param.packageName &&
-                (Process.myUid() / 100000 == 0 ||
-                    app.getSystemService(UserManager::class.java)?.isManagedProfile == true)) {
-                prepareApplicationGlass(app)
+            if (app.packageName == param.packageName) {
+                if (Process.myUid() / 100000 == 0 ||
+                    app.getSystemService(UserManager::class.java)?.isManagedProfile == true
+                ) {
+                    prepareApplicationGlass(app)
+                } else {
+                    detachUnused()
+                }
             }
             result
         }
@@ -355,14 +387,21 @@ class HookEntry : XposedModule() {
         }.onFailure { log("GLASS_APP_INPUT_METHOD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}") }
     }
 
-    private fun prepareApplicationGlass(app: Application) {
+    private fun prepareApplicationGlass(app: Application, initialIme: InputMethodService? = null) {
         GlassHookDispatch.track()
         var waitingForUnlock = false
         var attempts = 0
         var adapterFailed = false
         var activity = WeakReference<Activity>(null)
-        var inputMethod = WeakReference<InputMethodService>(null)
+        var inputMethod = WeakReference<InputMethodService>(initialIme)
+        pendingApplicationGlassApp = app
+        pendingApplicationIme = WeakReference(initialIme)
         lateinit var lifecycle: Application.ActivityLifecycleCallbacks
+        fun clearPending() {
+            if (pendingApplicationLifecycle === lifecycle) pendingApplicationLifecycle = null
+            if (pendingApplicationGlassApp === app) pendingApplicationGlassApp = null
+            pendingApplicationIme.clear()
+        }
         fun start() {
             if (waitingForUnlock || applicationGlass != null || adapterFailed || attempts >= 3) return
             waitingForUnlock = true
@@ -373,10 +412,12 @@ class HookEntry : XposedModule() {
                     runCatching {
                         installApplicationGlass(app, activity.get()?.takeUnless(Activity::isDestroyed))
                         app.unregisterActivityLifecycleCallbacks(lifecycle)
+                        clearPending()
                         inputMethod.get()?.let { applicationGlass?.bindInputMethod(it) }
                     }.onFailure {
                         adapterFailed = true
                         app.unregisterActivityLifecycleCallbacks(lifecycle)
+                        clearPending()
                         log("GLASS_APP_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}")
                     }
                 }
@@ -407,9 +448,11 @@ class HookEntry : XposedModule() {
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         }
+        pendingApplicationLifecycle = lifecycle
         app.registerActivityLifecycleCallbacks(lifecycle)
         installInputMethodCreation(app) { service ->
             inputMethod = WeakReference(service)
+            pendingApplicationIme = WeakReference(service)
             val running = applicationGlass
             if (running == null) start() else runCatching { running.bindInputMethod(service) }
                 .onFailure { log("GLASS_APP_INPUT_METHOD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}") }

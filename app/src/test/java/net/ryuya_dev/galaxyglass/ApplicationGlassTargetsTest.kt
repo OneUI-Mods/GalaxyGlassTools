@@ -77,4 +77,43 @@ class ApplicationGlassTargetsTest {
         assertTrue(ApplicationGlassTargets.usesOverlay("com.android.chrome", toolbar))
         assertFalse(ApplicationGlassTargets.usesOverlay("example.browser", toolbar))
     }
+
+    @Test
+    fun prunesHeadlessSystemDaemonsWhileKeepingDesiredUiHostsAndThirdPartyApps() {
+        val scoped = listOf(
+            "com.android.systemui",
+            "com.sec.android.app.launcher",
+            "com.android.settings",
+            "com.samsung.android.honeyboard",
+            "com.google.android.gms",
+            "com.android.phone",
+            "com.samsung.android.mcfds",
+            "com.osp.app.signin",
+            "com.example.userapp",
+        )
+        val desired = listOf(
+            "com.android.settings",
+            "com.samsung.android.honeyboard",
+        )
+        val systemSet = setOf(
+            "com.android.systemui",
+            "com.sec.android.app.launcher",
+            "com.android.settings",
+            "com.samsung.android.honeyboard",
+            "com.google.android.gms",
+            "com.android.phone",
+            "com.samsung.android.mcfds",
+            "com.osp.app.signin",
+        )
+        val obsolete = ApplicationGlassTargets.obsoleteScopedPackages(scoped, desired) { it in systemSet }
+        assertTrue("com.google.android.gms" in obsolete)
+        assertTrue("com.android.phone" in obsolete)
+        assertTrue("com.samsung.android.mcfds" in obsolete)
+        assertTrue("com.osp.app.signin" in obsolete)
+        assertFalse("com.android.systemui" in obsolete)
+        assertFalse("com.sec.android.app.launcher" in obsolete)
+        assertFalse("com.android.settings" in obsolete)
+        assertFalse("com.samsung.android.honeyboard" in obsolete)
+        assertFalse("com.example.userapp" in obsolete)
+    }
 }

@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxyglass
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -79,6 +80,37 @@ object FrameworkServiceConnection {
         val remote = service.getRemotePreferences(ApplicationGlassConfig.REMOTE)
         check(ApplicationGlassConfig.publish(local, remote)) { "Application appearance settings were not saved" }
         Log.i(TAG, "APP_GLASS_CONFIG_SYNCED")
+        pruneObsoleteSystemScopes(context, service, ApplicationGlassTargets.packages(context.packageManager))
+    }
+
+    /**
+     * 旧バージョンの全システムアプリ登録で混入した常駐バックグラウンドデーモンを
+     * 公式 libxposed API（removeScope）でスコープから整理し、メモリ消費を削減する。
+     */
+    private fun pruneObsoleteSystemScopes(
+        context: Context,
+        service: XposedService,
+        desired: List<String>,
+    ) {
+        runCatching {
+            val pm = context.packageManager
+            val appFlags = PackageManager.ApplicationInfoFlags.of(0L)
+            val obsolete =
+                ApplicationGlassTargets.obsoleteScopedPackages(service.scope, desired) { pkg ->
+                    val info =
+                        try {
+                            pm.getApplicationInfo(pkg, appFlags)
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            return@obsoleteScopedPackages true
+                        }
+                    // 無効化済みまたはシステムアプリ（旧広範スコープ対象）のみを自動整理し、ユーザー追加のサードパーティは残す。
+                    !info.enabled || ApplicationGlassTargets.includes(info)
+                }
+            if (obsolete.isNotEmpty()) {
+                service.removeScope(obsolete)
+                Log.i(TAG, "APP_GLASS_SCOPE_PRUNED count=${obsolete.size}")
+            }
+        }.onFailure { Log.w(TAG, "APP_GLASS_SCOPE_PRUNE_UNAVAILABLE", it) }
     }
 
     fun applicationScope(context: Context, request: Boolean, result: (ScopeResult) -> Unit) {
@@ -91,6 +123,7 @@ object FrameworkServiceConnection {
             }
             runCatching {
                 val packages = ApplicationGlassTargets.packages(app.packageManager)
+                pruneObsoleteSystemScopes(app, service, packages)
                 val scoped = service.scope.toSet()
                 val missing = packages.filterNot(scoped::contains)
                 val already = packages.size - missing.size

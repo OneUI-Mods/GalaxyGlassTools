@@ -52,19 +52,78 @@ internal object ApplicationGlassTargets {
 
     fun hasUiActivity(name: String): Boolean = name != "android.app.AppDetailsActivity"
 
+    /**
+     * ランチャーアイコンを持たないが、ユーザーが実際に操作するシステムUI画面・ダイアログ・IMEの明示リスト。
+     * 常駐バックグラウンドデーモン（GMS・電話・Bluetooth・Knox等）をスコープへ巻き込んで
+     * 大量のVector DEXメモリを消費するのを防ぐため、対象を実UIアプリへ限定する。
+     */
+    internal val EXPLICIT_UI_PACKAGES: Set<String> = setOf(
+        SAMSUNG_KEYBOARD,
+        PACKAGE_INSTALLER,
+        "com.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.android.intentresolver",
+        "com.google.android.intentresolver",
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.android.settings",
+        "com.android.settings.intelligence",
+        "com.samsung.android.incallui",
+        "com.samsung.android.biometrics.app.setting",
+        "com.samsung.android.samsungpass",
+        "com.android.vpndialogs",
+        "com.android.certinstaller",
+        "com.android.printspooler",
+        "com.google.android.captiveportallogin",
+        "com.android.credentialmanager",
+        "com.google.android.photopicker",
+        "com.android.wallpaper.livepicker",
+        "com.android.chrome",
+        "com.samsung.android.dialer",
+        "com.samsung.android.app.contacts",
+        "com.sec.android.gallery3d",
+        "com.sec.android.app.camera",
+        "com.sec.android.app.myfiles",
+    )
+
+    /** ランチャーから起動可能なシステムアプリと明示システムUIアプリのみを対象パッケージとして返す。 */
     fun packages(pm: PackageManager): List<String> {
-        val flags = PackageManager.PackageInfoFlags.of(
-            (PackageManager.MATCH_SYSTEM_ONLY or PackageManager.GET_ACTIVITIES or
-                PackageManager.MATCH_DISABLED_COMPONENTS).toLong(),
-        )
-        return pm.getInstalledPackages(flags)
-            .filter { info ->
-                info.applicationInfo?.let(::includes) == true &&
-                    (hasInputMethodSurfaces(info.packageName) || info.activities.orEmpty().any { hasUiActivity(it.name) })
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcherPackages =
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+                .mapNotNull { it.activityInfo?.packageName }
+        val candidates = (launcherPackages + EXPLICIT_UI_PACKAGES).toSet()
+        val appFlags = PackageManager.ApplicationInfoFlags.of(0L)
+        return candidates
+            .filter { pkg ->
+                val info =
+                    try {
+                        pm.getApplicationInfo(pkg, appFlags)
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        null
+                    }
+                info != null && includes(info)
             }
-            .map { it.packageName }
+            .sorted()
+    }
+
+    /**
+     * 旧バージョンの広範スコープで登録された常駐バックグラウンド系システムパッケージを特定し、
+     * XposedService.removeScope で安全に除外できるよう一覧を返す。
+     */
+    fun obsoleteScopedPackages(
+        scoped: Collection<String>,
+        desired: Collection<String>,
+        isObsoleteSystemCandidate: (String) -> Boolean,
+    ): List<String> {
+        val keep = desired.toSet() + GlassTargets.HOSTS
+        return scoped
+            .asSequence()
+            .filter { pkg -> pkg !in keep && isObsoleteSystemCandidate(pkg) }
             .distinct()
             .sorted()
+            .toList()
     }
 
     fun hasInputMethodSurfaces(packageName: String): Boolean = inputMethodPlates(packageName).isNotEmpty()
