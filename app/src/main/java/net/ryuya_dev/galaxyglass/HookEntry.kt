@@ -95,14 +95,14 @@ class HookEntry : XposedModule() {
                     } else {
                         if (capture) {
                             installCapture(app, param.classLoader, null)
-                            scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + 90_000)
+                            scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
                             return@runCatching
                         }
                         if (target == SYSTEM_UI || target == LAUNCHER) {
                             fun attach(dock: GlassDockContract? = null) {
                                 installAppearanceHost(app, param.classLoader, null,
                                     initialActivity = activity?.takeUnless(Activity::isDestroyed), dockContract = dock)
-                                scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + 90_000)
+                                scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
                             }
                             fun attachDock() {
                                 val dock = if (target == LAUNCHER) {
@@ -461,6 +461,8 @@ class HookEntry : XposedModule() {
     }
 
     companion object {
+        private const val HEALTH_DELAY_MS = 15_000L
+
         fun log(message: String) {
             Log.i("GalaxyGlassTools", message)
             ModernHook.log(message)

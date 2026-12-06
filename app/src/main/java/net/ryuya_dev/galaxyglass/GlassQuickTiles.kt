@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.content.res.Resources
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier as JvmModifier
 import java.lang.reflect.InvocationHandler
@@ -395,6 +396,7 @@ internal class GlassQuickTiles(
                 then.invoke(result, overlay(pass.surface, rowShape))
             }
 
+            val dex = GlassQuickTilesDexResolver.resolve()
             val qs = "com.android.systemui.samsung.quicksetting.ui."
             val tiles = qs + "tiles."
             val media = qs + "media.components."
@@ -404,27 +406,27 @@ internal class GlassQuickTiles(
             val renderers = listOf(
                 Renderer(Surface.CARD, tiles + "IconTextTileBackgroundKt", "IconTextTileBackground", PlateMode.BOX, 4),
                 Renderer(Surface.GRID, tiles + "QuickTileBoxKt", "QuickTileBox", PlateMode.CLIP, 5),
-                Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", "IconProgressBarWithTile-S4AO9yg", PlateMode.CLIP),
-                Renderer(Surface.SIM_BAR, tiles + "MultiSIMPreferredBarKt\$\$ExternalSyntheticLambda5", "invoke", PlateMode.BOX, 3),
+                Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", dex?.sliderMethodName ?: "IconProgressBarWithTile-S4AO9yg", PlateMode.CLIP),
+                Renderer(Surface.SIM_BAR, dex?.simBarClass ?: (tiles + "MultiSIMPreferredBarKt\$\$ExternalSyntheticLambda5"), "invoke", PlateMode.BOX, 3),
                 Renderer(Surface.SIM_POPUP, "base.packages.SystemUI.samsung.compose_qs.src." + tiles +
                     "MultiSIMPreferredPopupKt", "MultiSIMPreferredPopup", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.DETAIL_PANEL, details + "PopupDetailSceneKt", "DetailBG-J5j9r9c", PlateMode.FILL),
-                Renderer(Surface.HEADER_TOOLTIP, panel + "SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda5", "invoke", PlateMode.FILL, 3),
-                Renderer(Surface.SECURITY_FOOTER, qs + "banner.SecurityFooterKt\$\$ExternalSyntheticLambda0", "invoke", PlateMode.ROW, 3),
-                Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", "OneUI90MediaPlayerPage-77lviBw", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", "MediaPlayerPage-iL6HX2k", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.EMPTY_MEDIA, tiles + "OneUI90EmptyMediaPlayerKt\$\$ExternalSyntheticLambda2", "invoke", PlateMode.BOX, 3),
-                Renderer(Surface.CONTROL_BAR, tiles + "QuickControlBarKt\$\$ExternalSyntheticLambda3", "invoke", PlateMode.BOX, 3),
+                Renderer(Surface.DETAIL_PANEL, details + "PopupDetailSceneKt", dex?.detailBgMethodName ?: "DetailBG-J5j9r9c", PlateMode.FILL),
+                Renderer(Surface.HEADER_TOOLTIP, dex?.headerTooltipClass ?: (panel + "SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda5"), "invoke", PlateMode.FILL, 3),
+                Renderer(Surface.SECURITY_FOOTER, dex?.securityFooterClass ?: (qs + "banner.SecurityFooterKt\$\$ExternalSyntheticLambda0"), "invoke", PlateMode.ROW, 3),
+                Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", dex?.oneUi90MediaMethodName ?: "OneUI90MediaPlayerPage-77lviBw", PlateMode.CLIPPED_FILL),
+                Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", dex?.mediaMethodName ?: "MediaPlayerPage-iL6HX2k", PlateMode.CLIPPED_FILL),
+                Renderer(Surface.EMPTY_MEDIA, dex?.emptyMediaClass ?: (tiles + "OneUI90EmptyMediaPlayerKt\$\$ExternalSyntheticLambda2"), "invoke", PlateMode.BOX, 3),
+                Renderer(Surface.CONTROL_BAR, dex?.controlBarClass ?: (tiles + "QuickControlBarKt\$\$ExternalSyntheticLambda3"), "invoke", PlateMode.BOX, 3),
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingGroupKt", "PanelSettingGroup", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingViewTypeSelectorKt", "PanelSettingViewTypeSelector", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SUBMENU, settings + "SubMenuContainerKt", "SubMenuContainer", PlateMode.SUBMENU),
                 Renderer(Surface.BRIGHTNESS_ACTIONS, details + "SecBrightnessDetailSceneKt", "BrightBarDetailCommandButtons", PlateMode.ROW),
                 Renderer(Surface.SOUNDCRAFT_ACTIONS, details + "soundcraft.SoundCraftMainKt", "DetailCommandButtons", PlateMode.ROW, row = 2),
-                Renderer(Surface.DND_ACTIONS, details + "DndDetailPageKt\$\$ExternalSyntheticLambda4", "invoke", PlateMode.ROW, 3),
+                Renderer(Surface.DND_ACTIONS, dex?.dndActionsClass ?: (details + "DndDetailPageKt\$\$ExternalSyntheticLambda4"), "invoke", PlateMode.ROW, 3),
                 Renderer(Surface.EDITOR, panel + "ContextMenuKt", "ContextMenu-", PlateMode.FILL, 9),
                 Renderer(Surface.VOLUME_OPTIONS,
                     "com.android.systemui.volume.panel.component.selector.ui.composable.VolumePanelRadioButtonsKt",
-                    "VolumePanelRadioButtonBar-cjTkxnM", PlateMode.FILL),
+                    dex?.volumeRadioMethodName ?: "VolumePanelRadioButtonBar-cjTkxnM", PlateMode.FILL),
                 Renderer(Surface.VOLUME_POPUP,
                     "com.android.systemui.volume.panel.component.popup.ui.composable.VolumePanelPopup",
                     "PopupComposable", PlateMode.ROW, 4, row = 2),
@@ -433,8 +435,9 @@ internal class GlassQuickTiles(
                 if (renderer.surface == Surface.HEADER_TOOLTIP) {
                     // PlainTooltip delegates its stock fill to a Material Surface content lambda.
                     val surface = type("androidx.compose.material3.SurfaceKt")
-                    ModernHook.deoptimize(surface.declaredMethods.single { it.name == "surface-XO-JAsU" })
-                    val content = type("androidx.compose.material3.SurfaceKt\$\$ExternalSyntheticLambda0")
+                    val surfaceMethod = dex?.surfaceMethodName ?: "surface-XO-JAsU"
+                    ModernHook.deoptimize(surface.declaredMethods.single { it.name == surfaceMethod })
+                    val content = type(dex?.surfaceContentClass ?: "androidx.compose.material3.SurfaceKt\$\$ExternalSyntheticLambda0")
                     ModernHook.deoptimize(content.getDeclaredMethod("invoke", Any::class.java, Any::class.java))
                 }
                 val method = type(renderer.owner).declaredMethods.single {
@@ -495,14 +498,15 @@ internal class GlassQuickTiles(
             resources.getIdentifier(it, "drawable", "com.android.systemui").takeIf { id -> id != 0 }
         }.toSet()
         check(icons.isNotEmpty())
+        val dex = GlassQuickTilesDexResolver.resolve()
         val circle = requireNotNull(type("androidx.compose.foundation.shape.RoundedCornerShapeKt")
             .getField("CircleShape").get(null))
-        val size = type("androidx.compose.foundation.layout.SizeKt").getDeclaredMethod("size-VpY3zN4",
+        val size = type("androidx.compose.foundation.layout.SizeKt").getDeclaredMethod(dex?.sizeMethodName ?: "size-VpY3zN4",
             modifier, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
         // This lambda creates the button's touch-sized Box inside Samsung's tooltip host.
-        val owner = type("com.android.systemui.samsung.quicksetting.ui.panel.SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda14")
+        val owner = type(dex?.headerActionClass ?: "com.android.systemui.samsung.quicksetting.ui.panel.SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda14")
         val renderer = owner.getDeclaredMethod("invoke", Any::class.java, Any::class.java)
-        val icon = owner.getDeclaredField("f\$9").apply { isAccessible = true }
+        val icon = owner.getDeclaredField(dex?.headerActionIconField ?: "f\$9").apply { isAccessible = true }
         val headerButton = ThreadLocal<Boolean>()
         val hook = ModernHook.aroundMethod(size) { chain ->
             val result = chain.proceed()

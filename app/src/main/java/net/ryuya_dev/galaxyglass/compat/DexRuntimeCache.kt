@@ -11,6 +11,9 @@ object DexRuntimeCache {
         hostContext = context
     }
 
+    /** ホストプロセスの APK パスを返す。未構成時は null。 */
+    fun hostApkPath(): String? = hostContext?.applicationInfo?.sourceDir
+
     fun query(
         apk: String,
         rule: String,
