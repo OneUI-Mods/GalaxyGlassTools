@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.galaxyglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 77
-        versionName = "0.4.53"
+        versionCode = 78
+        versionName = "0.4.54"
     }
     signingConfigs {
         if (!distributionProperties.isEmpty)
@@ -40,8 +40,9 @@ android {
     buildTypes {
         release {
             isDebuggable = false
-            // Reflection and external hook contracts must retain their names.
-            isMinifyEnabled = false
+            // 未到達のライブラリコードのみ除去し、モジュール本体およびリフレクション契約はすべて保持する。
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("distribution")
         }
     }
