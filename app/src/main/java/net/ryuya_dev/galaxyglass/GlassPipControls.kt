@@ -115,7 +115,9 @@ internal class GlassPipControls {
         // crop the pressed ring; their sizes and input bounds can stay intact.
         val rows = generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }
             .takeWhile { row ->
-                runCatching { row.resources.getResourceEntryName(row.id) in ACTION_ROW_IDS }.getOrDefault(false)
+                val rawId = row.id
+                rawId != View.NO_ID && (rawId ushr 24) != 0 && (rawId ushr 24) != 0xff &&
+                    runCatching { row.resources.getResourceEntryName(rawId) in ACTION_ROW_IDS }.getOrDefault(false)
             }
             .toList()
         synchronized(actionRows) {
