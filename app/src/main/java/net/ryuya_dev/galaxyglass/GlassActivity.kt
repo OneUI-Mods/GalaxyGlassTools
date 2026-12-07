@@ -18,6 +18,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.tabs.TabLayout
 
 class GlassActivity : AppCompatActivity() {
@@ -284,10 +285,31 @@ class GlassActivity : AppCompatActivity() {
             visibility = View.VISIBLE
             setOnClickListener { showSurfaceDiagnostics() }
         }
+        requireViewById<View>(R.id.glass_crash_guard_reset).setOnClickListener {
+            confirmResetCrashGuard()
+        }
         requireViewById<View>(R.id.glass_licenses).setOnClickListener {
             startActivity(Intent(this, LicensesActivity::class.java))
         }
         bindReloadButtons()
+    }
+
+    /** クラッシュ保護の解除確認ダイアログを表示し、承認時に全ホスト向け解除エポックを更新する。 */
+    private fun confirmResetCrashGuard() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.glass_crash_guard_reset)
+            .setMessage(R.string.glass_crash_guard_reset_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.glass_crash_guard_reset_action) { _, _ ->
+                ConfigProvider.resetCrashGuard(this)
+                refreshTargetStates?.invoke()
+                Snackbar.make(
+                    requireViewById(R.id.glass_root),
+                    R.string.glass_crash_guard_reset_done,
+                    Snackbar.LENGTH_LONG,
+                ).show()
+            }
+            .show()
     }
 
     private fun updateSystemAppScope(request: Boolean) {

@@ -51,4 +51,10 @@
     <string name="glass_settings_master_off_notice">Glass effects are off globally.</string>
     <string name="glass_settings_preview_only">Preview only on this device.</string>
     <string name="glass_pip_playback_position">Playback position</string>
+    <string name="glass_crash_guard_title">Crash protection</string>
+    <string name="glass_crash_guard_summary">Pauses hooks automatically after repeated startup crashes. Reset here to clear blocks for all hosts on next start or reload.</string>
+    <string name="glass_crash_guard_reset">Reset crash protection</string>
+    <string name="glass_crash_guard_reset_confirm">Clear crash protection blocks for System UI, One UI Home, Capture, and system apps?</string>
+    <string name="glass_crash_guard_reset_action">Reset</string>
+    <string name="glass_crash_guard_reset_done">Crash protection reset. Reload or reopen affected apps to apply.</string>
 </resources>

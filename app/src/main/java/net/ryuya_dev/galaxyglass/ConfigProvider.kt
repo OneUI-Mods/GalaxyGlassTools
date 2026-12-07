@@ -19,6 +19,12 @@ class ConfigProvider : ContentProvider() {
         val uid = Binder.getCallingUid()
         val host = callingPackage
         val self = uid == Process.myUid()
+        if (method == METHOD_GUARD_STATE && (self || uid / 100000 == 0)) {
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return Bundle().apply {
+                putLong(GUARD_RESET_EPOCH, prefs.getLong(GUARD_RESET_EPOCH, 0L))
+            }
+        }
         val knownHost = uid / 100000 == 0 && host in GlassTargets.HOSTS &&
             app.packageManager.getPackagesForUid(uid)?.contains(host) == true
         if (!self && !knownHost) throw SecurityException("Unsupported caller")
@@ -64,7 +70,39 @@ class ConfigProvider : ContentProvider() {
     companion object {
         val URI: Uri = Uri.parse("content://net.ryuya_dev.galaxyglass.config/modes")
         const val PREFS = "modes"
+        const val GUARD_RESET_EPOCH = "guard_reset_epoch"
+        const val METHOD_GUARD_STATE = "guard_state"
+        private val guardResetLock = Any()
         private val STATUS = setOf("OFF", "READY", "DRAWN", "CRASH_GUARD", "UNSUPPORTED",
             "FOUND", "NATIVE_BLUR", "REFRACTED")
+
+        /** GUI からクラッシュ保護解除エポックを更新し、各ホストの次回起動時にブロックを解除させる。 */
+        fun resetCrashGuard(context: Context): Long {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val nextEpoch = synchronized(guardResetLock) {
+                val prev = prefs.getLong(GUARD_RESET_EPOCH, 0L)
+                val next = maxOf(System.currentTimeMillis(), prev + 1L)
+                prefs.edit().putLong(GUARD_RESET_EPOCH, next).apply()
+                next
+            }
+            val statusPrefs = context.getSharedPreferences("host_status", Context.MODE_PRIVATE)
+            val editor = statusPrefs.edit()
+            var clearedAny = false
+            for ((key, value) in statusPrefs.all) {
+                if (key.endsWith(".state") && value == "CRASH_GUARD") {
+                    editor.remove(key)
+                    clearedAny = true
+                }
+            }
+            if (clearedAny) editor.apply()
+            context.contentResolver.notifyChange(URI, null)
+            return nextEpoch
+        }
+
+        /** ホスト側から最新のクラッシュ保護解除エポックを取得する。 */
+        fun guardResetEpoch(context: Context): Long = runCatching {
+            context.contentResolver.call(URI, METHOD_GUARD_STATE, null, null)
+                ?.getLong(GUARD_RESET_EPOCH, 0L) ?: 0L
+        }.getOrDefault(0L)
     }
 }

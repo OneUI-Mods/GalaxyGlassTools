@@ -70,6 +70,34 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <TextView
+            style="@style/GlassHairlineEyebrow"
+            android:accessibilityHeading="true"
+            android:text="@string/glass_crash_guard_title" />
+
+        <com.google.android.material.card.MaterialCardView style="@style/GlassHairlineCard">
+
+            <LinearLayout
+                style="@style/GlassHairlineCardBody"
+                android:paddingTop="16dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="18dp">
+
+                <TextView
+                    style="@style/GlassSettingsSupporting"
+                    android:lineSpacingExtra="3dp"
+                    android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:text="@string/glass_crash_guard_summary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/glass_crash_guard_reset"
+                    style="@style/GlassHairlineActionOutlined"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/glass_crash_guard_reset" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/glass_licenses"
             style="@style/GlassHairlineLink"

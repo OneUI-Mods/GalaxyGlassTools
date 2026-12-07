@@ -55,4 +55,10 @@
     <string name="glass_settings_master_off_notice">玻璃效果的总开关已关闭。</string>
     <string name="glass_settings_preview_only">此设备仅支持预览。</string>
     <string name="glass_pip_playback_position">播放位置</string>
+    <string name="glass_crash_guard_title">崩溃保护</string>
+    <string name="glass_crash_guard_summary">启动期间连续崩溃时会自动暂停钩子。可在此解除所有宿主的崩溃保护锁定。</string>
+    <string name="glass_crash_guard_reset">解除崩溃保护</string>
+    <string name="glass_crash_guard_reset_confirm">解除 System UI、One UI 主屏幕、截图工具和系统应用的崩溃保护？</string>
+    <string name="glass_crash_guard_reset_action">解除</string>
+    <string name="glass_crash_guard_reset_done">已解除崩溃保护，重新加载或重新打开目标应用即可生效。</string>
 </resources>

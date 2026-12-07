@@ -55,4 +55,10 @@
     <string name="glass_settings_master_off_notice">玻璃效果的總開關已關閉。</string>
     <string name="glass_settings_preview_only">此裝置僅支援預覽。</string>
     <string name="glass_pip_playback_position">播放位置</string>
+    <string name="glass_crash_guard_title">當機保護</string>
+    <string name="glass_crash_guard_summary">啟動期間連續當機時會自動暫停鉤子。可在此解除所有宿主的當機保護鎖定。</string>
+    <string name="glass_crash_guard_reset">解除當機保護</string>
+    <string name="glass_crash_guard_reset_confirm">解除 System UI、One UI 主螢幕、截圖工具與系統應用程式的當機保護？</string>
+    <string name="glass_crash_guard_reset_action">解除</string>
+    <string name="glass_crash_guard_reset_done">已解除當機保護，重新載入或重新開啟目標應用程式即可生效。</string>
 </resources>
