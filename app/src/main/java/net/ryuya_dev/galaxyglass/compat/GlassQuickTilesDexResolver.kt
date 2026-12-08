@@ -3,6 +3,7 @@ package net.ryuya_dev.galaxyglass.compat
 import net.ryuya_dev.galaxyglass.HookEntry
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.enums.StringMatchType
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * GlassQuickTiles で使用する SystemUI Compose 合成ラムダおよびマングル済みメソッドを
@@ -36,11 +37,23 @@ internal object GlassQuickTilesDexResolver {
         val volumeRadioMethodName: String?,
     )
 
-    /** 永続キャッシュ付きで SystemUI の QuickTiles 合成シンボルを解決する。 */
+    /** APK ごとの解決結果をインメモリ保持し、同一プロセス内の重複 IPC を防止する。 */
+    private val memoryCache = ConcurrentHashMap<String, Bindings>()
+
+    /** テスト用にインメモリキャッシュを初期化する。 */
+    internal fun clearCacheForTest() {
+        memoryCache.clear()
+    }
+
+    /**
+     * 永続・インメモリキャッシュ付きで SystemUI の QuickTiles 合成シンボルを解決する。
+     * キャッシュミス時はメインスレッドをブロックせずバックグラウンド解析へ逃がし `null` を返す。
+     */
     fun resolve(): Bindings? {
         val apk = DexRuntimeCache.hostApkPath() ?: return null
+        memoryCache[apk]?.let { return it }
         val map = runCatching {
-            DexRuntimeCache.query(apk, RULE) { bridge -> scan(bridge) }
+            DexRuntimeCache.queryOrWarmup(apk, RULE) { bridge -> scan(bridge) }
         }.onFailure {
             HookEntry.log("GLASS_QUICK_TILES_DEXKIT_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull() ?: return null
@@ -62,7 +75,7 @@ internal object GlassQuickTilesDexResolver {
             oneUi90MediaMethodName = map["oneUi90MediaMethod"],
             mediaMethodName = map["mediaMethod"],
             volumeRadioMethodName = map["volumeRadioMethod"],
-        )
+        ).also { memoryCache[apk] = it }
     }
 
     private fun scan(bridge: DexKitBridge): Map<String, String?> {

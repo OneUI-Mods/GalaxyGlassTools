@@ -47,7 +47,7 @@ class CrashGuard private constructor(context: Context, fileName: String) {
         var out: FileOutputStream? = null
         try {
             out = file.startWrite()
-            state.store(out, "One UI Home Tweaks startup protection")
+            state.store(out, "Galaxy Glass Tools startup protection")
             file.finishWrite(out)
         } catch (e: IOException) {
             if (out != null) file.failWrite(out)
@@ -69,14 +69,22 @@ class CrashGuard private constructor(context: Context, fileName: String) {
         @Throws(Exception::class)
         fun enter(context: Context): CrashGuard = enter(context, context.packageName, FILE)
 
-        internal fun resume(context: Context): CrashGuard = CrashGuard(context, FILE).also { guard ->
-            guard.file.openRead().use(guard.state::load)
+        /** 既存ガードファイルを読み込み、未作成時（`FileNotFoundException`）は既定状態で安全に継続する。 */
+        private fun loadSafely(guard: CrashGuard): CrashGuard {
+            try {
+                guard.file.openRead().use(guard.state::load)
+            } catch (_: FileNotFoundException) {
+                // リセット後やファイル未作成でも例外で落とさず既定状態を維持する。
+            }
+            return guard
         }
+
+        internal fun resume(context: Context): CrashGuard = loadSafely(CrashGuard(context, FILE))
 
         internal fun resumeAppearanceHelper(context: Context, process: String): CrashGuard {
             val file = if (isSystemUiAppearanceHelper(process)) "$FILE.${process.removePrefix(SYSTEM_UI_PREFIX)}"
                 else "$FILE.systemapp.${process.substringAfter(':', "main")}"
-            return CrashGuard(context, file).also { it.file.openRead().use(it.state::load) }
+            return loadSafely(CrashGuard(context, file))
         }
 
         internal fun enterSystemUiAppearanceHelper(context: Context, process: String): CrashGuard {
@@ -85,7 +93,7 @@ class CrashGuard private constructor(context: Context, fileName: String) {
         }
 
         internal fun resumeApplicationGlass(context: Context, process: String): CrashGuard =
-            CrashGuard(context, applicationGlassFile(process)).also { it.file.openRead().use(it.state::load) }
+            loadSafely(CrashGuard(context, applicationGlassFile(process)))
 
         internal fun enterApplicationGlass(context: Context, process: String): CrashGuard {
             val recovery = if (process == "com.android.chrome") "chrome-custom-tab-background" else null

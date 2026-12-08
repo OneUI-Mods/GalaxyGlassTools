@@ -109,8 +109,12 @@ class HookEntry : XposedModule() {
                                     runCatching { GlassDockContract.bind(param.classLoader) }.getOrNull()
                                 } else null
                                 if (dock != null) attach(dock)
-                                else HostStatus.reportFeature(app, if (target == LAUNCHER) GlassAppearance.HOME
-                                    else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
+                                else {
+                                    // 非対応契約でフック未登録のまま終了する経路では試行を取り消し誤カウントを防ぐ。
+                                    guard.healthy()
+                                    HostStatus.reportFeature(app, if (target == LAUNCHER) GlassAppearance.HOME
+                                        else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
+                                }
                             }
                             when {
                                 homeEdge -> attach()

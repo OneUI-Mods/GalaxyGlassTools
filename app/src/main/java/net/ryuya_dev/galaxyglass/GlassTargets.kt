@@ -2,29 +2,30 @@ package net.ryuya_dev.galaxyglass
 
 import android.os.Build
 
-// Also used by the settings app, which runs without the libxposed hook API.
+/**
+ * 対象ホストパッケージおよびプラットフォーム条件の定義。
+ * 設定画面からも参照されるため libxposed API には依存せず、メーカー名縛りも行わない。
+ * 実際の動作可否は対象パッケージ・クラス・メソッド契約の一致によって検証する。
+ */
 internal object GlassTargets {
     const val LAUNCHER = "com.sec.android.app.launcher"
     const val SYSTEM_UI = "com.android.systemui"
     const val CAPTURE = "com.samsung.android.app.smartcapture"
     const val CAPTURE_SETTING = "glass_capture_controls"
-    private const val FINGERPRINT =
-        "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZI9_SJP1BZI9:user/release-keys"
-    private const val BZJC_FINGERPRINT =
-        "samsung/m3qjpnw/m3q:17/CP2A.260605.016/S948QOPU1BZJC_SJP1BZJC:user/release-keys"
     val HOSTS = setOf(LAUNCHER, SYSTEM_UI, CAPTURE)
 
-    fun canCheckHomeGlass() = Build.VERSION.SDK_INT >= 35 &&
-        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    /** ホーム向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
+    fun canCheckHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
-    fun canCheckSystemGlass() = Build.VERSION.SDK_INT >= 37 &&
-        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    /** SystemUI 向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
+    fun canCheckSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 37
 
-    /** ビルド番号・Fingerprint 縛りは廃止し、Samsung 製 Android 17+ 端末＋DexKit／契約検証で判定する。 */
-    fun supportsSystemGlass() = canCheckSystemGlass()
+    /** ビルド番号・メーカー名縛りを廃止し、対象 SDK と DexKit／クラス契約検証で判定する。 */
+    fun supportsSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = canCheckSystemGlass(sdk)
 
-    fun canCheckApplicationGlass() = Build.VERSION.SDK_INT >= 36
+    /** 一般アプリ向けグラス契約の検査対象 SDK かを判定する。 */
+    fun canCheckApplicationGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
 
-    fun supportsCaptureGlass() = Build.VERSION.SDK_INT >= 36 &&
-        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    /** キャプチャ画面向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
+    fun supportsCaptureGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
 }

@@ -403,41 +403,49 @@ internal class GlassQuickTiles(
             val panel = qs + "panel."
             val settings = qs + "settings."
             val details = qs + "details."
-            val renderers = listOf(
+            // 合成ラムダクラス（$$ExternalSyntheticLambda*）はハードコード番号へ無条件フォールバックせず、
+            // DexKit で構造解決できた場合のみ登録する。マングル済みメソッドは接頭辞＋契約検証（single）で解決する。
+            val renderers = listOfNotNull(
                 Renderer(Surface.CARD, tiles + "IconTextTileBackgroundKt", "IconTextTileBackground", PlateMode.BOX, 4),
                 Renderer(Surface.GRID, tiles + "QuickTileBoxKt", "QuickTileBox", PlateMode.CLIP, 5),
-                Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", dex?.sliderMethodName ?: "IconProgressBarWithTile-S4AO9yg", PlateMode.CLIP),
-                Renderer(Surface.SIM_BAR, dex?.simBarClass ?: (tiles + "MultiSIMPreferredBarKt\$\$ExternalSyntheticLambda5"), "invoke", PlateMode.BOX, 3),
+                Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", dex?.sliderMethodName ?: "IconProgressBarWithTile-", PlateMode.CLIP),
+                dex?.simBarClass?.let { Renderer(Surface.SIM_BAR, it, "invoke", PlateMode.BOX, 3) },
                 Renderer(Surface.SIM_POPUP, "base.packages.SystemUI.samsung.compose_qs.src." + tiles +
                     "MultiSIMPreferredPopupKt", "MultiSIMPreferredPopup", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.DETAIL_PANEL, details + "PopupDetailSceneKt", dex?.detailBgMethodName ?: "DetailBG-J5j9r9c", PlateMode.FILL),
-                Renderer(Surface.HEADER_TOOLTIP, dex?.headerTooltipClass ?: (panel + "SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda5"), "invoke", PlateMode.FILL, 3),
-                Renderer(Surface.SECURITY_FOOTER, dex?.securityFooterClass ?: (qs + "banner.SecurityFooterKt\$\$ExternalSyntheticLambda0"), "invoke", PlateMode.ROW, 3),
-                Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", dex?.oneUi90MediaMethodName ?: "OneUI90MediaPlayerPage-77lviBw", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", dex?.mediaMethodName ?: "MediaPlayerPage-iL6HX2k", PlateMode.CLIPPED_FILL),
-                Renderer(Surface.EMPTY_MEDIA, dex?.emptyMediaClass ?: (tiles + "OneUI90EmptyMediaPlayerKt\$\$ExternalSyntheticLambda2"), "invoke", PlateMode.BOX, 3),
-                Renderer(Surface.CONTROL_BAR, dex?.controlBarClass ?: (tiles + "QuickControlBarKt\$\$ExternalSyntheticLambda3"), "invoke", PlateMode.BOX, 3),
+                Renderer(Surface.DETAIL_PANEL, details + "PopupDetailSceneKt", dex?.detailBgMethodName ?: "DetailBG-", PlateMode.FILL),
+                if (dex?.headerTooltipClass != null && dex.surfaceContentClass != null) {
+                    Renderer(Surface.HEADER_TOOLTIP, dex.headerTooltipClass, "invoke", PlateMode.FILL, 3)
+                } else null,
+                dex?.securityFooterClass?.let { Renderer(Surface.SECURITY_FOOTER, it, "invoke", PlateMode.ROW, 3) },
+                Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", dex?.oneUi90MediaMethodName ?: "OneUI90MediaPlayerPage-", PlateMode.CLIPPED_FILL),
+                Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", dex?.mediaMethodName ?: "MediaPlayerPage-", PlateMode.CLIPPED_FILL),
+                dex?.emptyMediaClass?.let { Renderer(Surface.EMPTY_MEDIA, it, "invoke", PlateMode.BOX, 3) },
+                dex?.controlBarClass?.let { Renderer(Surface.CONTROL_BAR, it, "invoke", PlateMode.BOX, 3) },
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingGroupKt", "PanelSettingGroup", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingViewTypeSelectorKt", "PanelSettingViewTypeSelector", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SUBMENU, settings + "SubMenuContainerKt", "SubMenuContainer", PlateMode.SUBMENU),
                 Renderer(Surface.BRIGHTNESS_ACTIONS, details + "SecBrightnessDetailSceneKt", "BrightBarDetailCommandButtons", PlateMode.ROW),
                 Renderer(Surface.SOUNDCRAFT_ACTIONS, details + "soundcraft.SoundCraftMainKt", "DetailCommandButtons", PlateMode.ROW, row = 2),
-                Renderer(Surface.DND_ACTIONS, dex?.dndActionsClass ?: (details + "DndDetailPageKt\$\$ExternalSyntheticLambda4"), "invoke", PlateMode.ROW, 3),
+                dex?.dndActionsClass?.let { Renderer(Surface.DND_ACTIONS, it, "invoke", PlateMode.ROW, 3) },
                 Renderer(Surface.EDITOR, panel + "ContextMenuKt", "ContextMenu-", PlateMode.FILL, 9),
                 Renderer(Surface.VOLUME_OPTIONS,
                     "com.android.systemui.volume.panel.component.selector.ui.composable.VolumePanelRadioButtonsKt",
-                    dex?.volumeRadioMethodName ?: "VolumePanelRadioButtonBar-cjTkxnM", PlateMode.FILL),
+                    dex?.volumeRadioMethodName ?: "VolumePanelRadioButtonBar-", PlateMode.FILL),
                 Renderer(Surface.VOLUME_POPUP,
                     "com.android.systemui.volume.panel.component.popup.ui.composable.VolumePanelPopup",
                     "PopupComposable", PlateMode.ROW, 4, row = 2),
             )
             for (renderer in renderers) runCatching {
                 if (renderer.surface == Surface.HEADER_TOOLTIP) {
-                    // PlainTooltip delegates its stock fill to a Material Surface content lambda.
+                    // PlainTooltip は Material3 Surface のコンテンツラムダへ背景描画を委譲する。
                     val surface = type("androidx.compose.material3.SurfaceKt")
-                    val surfaceMethod = dex?.surfaceMethodName ?: "surface-XO-JAsU"
-                    ModernHook.deoptimize(surface.declaredMethods.single { it.name == surfaceMethod })
-                    val content = type(dex?.surfaceContentClass ?: "androidx.compose.material3.SurfaceKt\$\$ExternalSyntheticLambda0")
+                    val surfaceMethod = dex?.surfaceMethodName
+                    val surfaceTarget = surface.declaredMethods.single {
+                        if (surfaceMethod != null) it.name == surfaceMethod else it.name.startsWith("surface-")
+                    }
+                    ModernHook.deoptimize(surfaceTarget)
+                    val contentClass = checkNotNull(dex?.surfaceContentClass) { "Surface content lambda unresolved" }
+                    val content = type(contentClass)
                     ModernHook.deoptimize(content.getDeclaredMethod("invoke", Any::class.java, Any::class.java))
                 }
                 val method = type(renderer.owner).declaredMethods.single {
@@ -499,14 +507,29 @@ internal class GlassQuickTiles(
         }.toSet()
         check(icons.isNotEmpty())
         val dex = GlassQuickTilesDexResolver.resolve()
+        val headerActionClass = dex?.headerActionClass
+        val headerActionIconField = dex?.headerActionIconField
+        if (headerActionClass == null || headerActionIconField == null) {
+            HookEntry.log("GLASS_QUICK_HEADER_ACTIONS_SKIPPED reason=dexkit_unresolved")
+            return
+        }
         val circle = requireNotNull(type("androidx.compose.foundation.shape.RoundedCornerShapeKt")
             .getField("CircleShape").get(null))
-        val size = type("androidx.compose.foundation.layout.SizeKt").getDeclaredMethod(dex?.sizeMethodName ?: "size-VpY3zN4",
-            modifier, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
-        // This lambda creates the button's touch-sized Box inside Samsung's tooltip host.
-        val owner = type(dex?.headerActionClass ?: "com.android.systemui.samsung.quicksetting.ui.panel.SecQuickSettingHeaderKt\$\$ExternalSyntheticLambda14")
+        val sizeType = type("androidx.compose.foundation.layout.SizeKt")
+        val size = dex.sizeMethodName?.let {
+            sizeType.getDeclaredMethod(it, modifier, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+        } ?: sizeType.declaredMethods.single { method ->
+            method.name.startsWith("size-") &&
+                method.parameterCount == 3 &&
+                method.parameterTypes[0] == modifier &&
+                method.parameterTypes[1] == Float::class.javaPrimitiveType &&
+                method.parameterTypes[2] == Float::class.javaPrimitiveType
+        }
+        // DexKit で構造解決したボタン生成ラムダと drawable ID フィールドを契約検証付きでフックする。
+        val owner = type(headerActionClass)
         val renderer = owner.getDeclaredMethod("invoke", Any::class.java, Any::class.java)
-        val icon = owner.getDeclaredField(dex?.headerActionIconField ?: "f\$9").apply { isAccessible = true }
+        val icon = owner.getDeclaredField(headerActionIconField).apply { isAccessible = true }
+        check(icon.type == Int::class.javaPrimitiveType) { "Header action icon field contract mismatch" }
         val headerButton = ThreadLocal<Boolean>()
         val hook = ModernHook.aroundMethod(size) { chain ->
             val result = chain.proceed()

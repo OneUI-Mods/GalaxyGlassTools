@@ -27,12 +27,5 @@
             android:exported="true"/>
         <provider android:name=".compat.DexKitProvider" android:authorities="${applicationId}.dexkit"
             android:exported="true"/>
-        <receiver android:name=".compat.DexKitPackageReceiver" android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.PACKAGE_ADDED"/>
-                <action android:name="android.intent.action.PACKAGE_REPLACED"/>
-                <data android:scheme="package"/>
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>
