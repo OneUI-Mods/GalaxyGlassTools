@@ -61,4 +61,5 @@
     <string name="glass_crash_guard_reset_confirm">解除 System UI、One UI 主螢幕、截圖工具與系統應用程式的當機保護？</string>
     <string name="glass_crash_guard_reset_action">解除</string>
     <string name="glass_crash_guard_reset_done">已解除當機保護，重新載入或重新開啟目標應用程式即可生效。</string>
+    <string name="dynamic_ui">在應用程式中使用桌布配色</string>
 </resources>

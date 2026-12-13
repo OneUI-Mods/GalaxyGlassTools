@@ -1,19 +1,21 @@
 package net.ryuya_dev.galaxyglass
 
-import android.app.Activity
+import android.app.Application
 import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.color.DynamicColors
-import kotlin.jvm.JvmStatic
+import com.google.android.material.color.DynamicColorsOptions
 
-/* UI preferences belong to the manager app, never any hooked host. */
+// 設定アプリ専用の配色。フック先とは共有しない。
 object AppUiTheme {
-    @JvmStatic
-    fun apply(activity: Activity) {
-        val p = activity.getSharedPreferences("app_ui", Activity.MODE_PRIVATE)
+    fun apply(application: Application) {
+        val p = application.getSharedPreferences("app_ui", Application.MODE_PRIVATE)
         var mode = p.getInt("night", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         if (mode != AppCompatDelegate.MODE_NIGHT_NO && mode != AppCompatDelegate.MODE_NIGHT_YES)
             mode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         AppCompatDelegate.setDefaultNightMode(mode)
-        if (p.getBoolean("dynamic", false)) DynamicColors.applyToActivityIfAvailable(activity)
+        val options = DynamicColorsOptions.Builder()
+            .setPrecondition { _, _ -> p.getBoolean("dynamic", true) }
+            .build()
+        DynamicColors.applyToActivitiesIfAvailable(application, options)
     }
 }

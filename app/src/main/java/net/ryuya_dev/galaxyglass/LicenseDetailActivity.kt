@@ -13,7 +13,6 @@ import java.io.IOException
 
 class LicenseDetailActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
-        AppUiTheme.apply(this)
         super.onCreate(state)
         val item = runCatching { readLicenseCatalog() }.getOrNull()?.firstOrNull {
             it.id == intent.getStringExtra(LicensesActivity.LICENSE_ID)

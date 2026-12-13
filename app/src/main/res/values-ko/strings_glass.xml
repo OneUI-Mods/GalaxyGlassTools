@@ -61,4 +61,5 @@
     <string name="glass_crash_guard_reset_confirm">System UI, One UI 홈, 캡처 및 시스템 앱의 충돌 보호를 해제할까요?</string>
     <string name="glass_crash_guard_reset_action">해제</string>
     <string name="glass_crash_guard_reset_done">충돌 보호를 해제했습니다. 대상 앱을 다시 시작하거나 새로 고치면 적용됩니다.</string>
+    <string name="dynamic_ui">앱에 배경화면 색상 적용</string>
 </resources>

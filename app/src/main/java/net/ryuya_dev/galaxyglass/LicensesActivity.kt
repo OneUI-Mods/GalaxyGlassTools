@@ -29,7 +29,6 @@ import kotlin.math.max
 
 class LicensesActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
-        AppUiTheme.apply(this)
         super.onCreate(state)
         val root = licenseScreen(getString(R.string.license_title))
         val components = runCatching { readLicenseCatalog() }.getOrElse {
