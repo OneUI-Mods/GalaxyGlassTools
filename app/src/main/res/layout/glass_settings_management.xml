@@ -98,13 +98,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/dynamic_ui"
-            style="@style/GlassSettingsSwitch"
-            android:layout_marginTop="12dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/dynamic_ui" />
+        <include layout="@layout/material_you" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/glass_licenses"

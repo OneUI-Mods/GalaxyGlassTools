@@ -14,7 +14,7 @@ object AppUiTheme {
             mode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         AppCompatDelegate.setDefaultNightMode(mode)
         val options = DynamicColorsOptions.Builder()
-            .setPrecondition { _, _ -> p.getBoolean("dynamic", true) }
+            .setPrecondition { _, _ -> isMaterialYouEnabled(application) }
             .build()
         DynamicColors.applyToActivitiesIfAvailable(application, options)
     }

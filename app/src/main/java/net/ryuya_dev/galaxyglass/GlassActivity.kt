@@ -11,7 +11,6 @@ import android.widget.TextView
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -273,14 +272,7 @@ class GlassActivity : AppCompatActivity() {
     }
 
     private fun bindManagement(supported: Boolean) {
-        val uiPrefs = getSharedPreferences("app_ui", Context.MODE_PRIVATE)
-        requireViewById<MaterialSwitch>(R.id.dynamic_ui).apply {
-            isChecked = uiPrefs.getBoolean("dynamic", true)
-            setOnCheckedChangeListener { _, enabled ->
-                uiPrefs.edit { putBoolean("dynamic", enabled) }
-                recreate()
-            }
-        }
+        bindMaterialYou(window.decorView)
         requireViewById<TextView>(R.id.glass_requirements).setText(
             when {
                 !supported -> R.string.glass_preview_only
