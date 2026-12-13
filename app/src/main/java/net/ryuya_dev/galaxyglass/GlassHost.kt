@@ -21,8 +21,9 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
-/** Starts the renderer for its assigned native process. */
+/** 割り当てられたホストプロセスの描画処理を開始する。 */
 internal class GlassHost(
     private val app: Application,
     private val loader: ClassLoader,
@@ -130,7 +131,7 @@ internal class GlassHost(
             volumePlugin?.reconnect(previous?.getOrNull(5))
         }
         if (systemUi && !briefOnly && Looper.myLooper() == main.looper) {
-            // Catch the first inflation even when the appearance settings are still loading.
+            // 外観設定の読み込み中でも初回のレイアウト生成を捕捉する。
             prepareSystemHelper()
         }
         main.post {
@@ -208,7 +209,7 @@ internal class GlassHost(
         cleanup += { app.unregisterReceiver(screen) }
         val generation = screenEventGeneration
         worker.execute {
-            // A running SystemUI can be loaded with the screen already on.
+            // 画面点灯中に実行中の SystemUI に読み込まれる場合がある。
             val initial = runCatching { power?.isInteractive == true }.getOrDefault(false)
             main.post {
                 if (generation == screenEventGeneration) {
@@ -249,22 +250,39 @@ internal class GlassHost(
             addAction(Intent.ACTION_WALLPAPER_CHANGED)
         }, Context.RECEIVER_NOT_EXPORTED)
         cleanup += { app.unregisterReceiver(screen) }
+        // 再生成中に前のホームが破棄されても、新しいホームの描画は維持する。
+        val homes = WeakHashMap<Activity, Boolean>()
+        homeActivity.get()?.let { homes[it] = true }
         val lifecycle = object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityCreated(activity: Activity, state: Bundle?) {
+                if (activity.javaClass.name in HOME_ACTIVITY_NAMES) homes[activity] = false
+            }
+            override fun onActivityStarted(activity: Activity) {
+                if (activity.javaClass.name !in HOME_ACTIVITY_NAMES) return
+                homes[activity] = true
+                homeActivity = WeakReference(activity)
+                dock?.followDockTransition()
+            }
             override fun onActivityResumed(activity: Activity) {
                 if (activity.javaClass.name !in HOME_ACTIVITY_NAMES) return
+                homes[activity] = true
                 homeActivity = WeakReference(activity)
                 dock?.find(activity.window.decorView)
                 dock?.refresh()
             }
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) {
-                if (homeActivity.get() === activity) dock?.clearDockBackdrops(afterTransition = true)
+                if (activity !in homes) return
+                homes[activity] = false
+                if (true !in homes.values) dock?.stopDockTransition()
             }
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) {
-                if (homeActivity.get() === activity) homeActivity.clear()
+                if (homes.remove(activity) == null) return
+                if (homeActivity.get() === activity) {
+                    homeActivity = WeakReference(homes.entries.firstOrNull { it.value }?.key ?: homes.keys.firstOrNull())
+                }
+                if (homes.isEmpty()) dock?.clearDockBackdrops()
             }
         }
         app.registerActivityLifecycleCallbacks(lifecycle)
@@ -427,7 +445,7 @@ internal class GlassHost(
     )
 
     private fun refreshPopupUnlock() {
-        // SystemUI reload can preserve the user's unlocked session without broadcasting USER_PRESENT.
+        // SystemUI の再読み込み時は、ロック解除通知が届かず解除状態が継続することがある。
         unlocked = power?.isInteractive == true && keyguard?.isKeyguardLocked == false
     }
 

@@ -22,7 +22,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
-/** Styles the dock around the native icon row without changing its layout or hit targets. */
+/** 標準アイコン列の配置やタップ領域を変えずにドックを装飾する。 */
 @RequiresApi(33)
 internal class CompactGlassDock(
     context: Context,
@@ -46,6 +46,9 @@ internal class CompactGlassDock(
         HookEntry.log("GLASS_HOME_DOCK_WALLPAPER_UNAVAILABLE ${it.javaClass.simpleName}")
     }.getOrNull()
     private var failed = false
+    private val wallpaperMonitor: GlassDockWallpaperMonitor = GlassDockWallpaperMonitor(loader, main) { scale ->
+        for (dock in holders.values) dock.onWallpaperScaleChanged(scale)
+    }
 
     fun watch(view: ViewGroup) {
         if (view in holders) return
@@ -56,6 +59,7 @@ internal class CompactGlassDock(
     }
 
     fun close() {
+        wallpaperMonitor.close()
         for ((view, dock) in holders.toList()) {
             view.removeOnAttachStateChangeListener(dock.attachment)
             dock.stop()
@@ -67,26 +71,26 @@ internal class CompactGlassDock(
 
     fun wallpaperChanged() = holders.values.toList().forEach { it.wallpaperChanged() }
 
-    fun clearBackdrops(afterTransition: Boolean) =
-        holders.values.toList().forEach { it.clearBackdrop(afterTransition) }
+    fun clearBackdrops() = holders.values.toList().forEach { it.clearBackdrop() }
+
+    fun stopTransition() = holders.values.toList().forEach { it.stopTransition() }
+
+    fun followTransition() = holders.values.toList().forEach { it.followTransition() }
 
     private inner class Dock(view: ViewGroup) {
         private val host = WeakReference(view)
         private val density = view.resources.displayMetrics.density
         private val iconRow = Rect()
         private val plateBounds = Rect()
-        private val hostLocation = IntArray(2)
-        private val iconLocation = IntArray(2)
-        private val rootLocation = IntArray(2)
+        private val hostOffset = IntArray(2)
         private var largestIcon = 0
         private var plateCorner = 0f
         private val listener = ViewTreeObserver.OnGlobalLayoutListener { update() }
         private val focusListener = ViewTreeObserver.OnWindowFocusChangeListener {
-            plate?.updateBackdrop()
+            plate?.followTransition()
         }
         private val visibilityListener = ViewTreeObserver.OnWindowVisibilityChangeListener { visibility ->
-            if (visibility == View.VISIBLE) refresh()
-            else clearBackdrop(afterTransition = true)
+            if (visibility == View.VISIBLE) followTransition() else stopTransition()
         }
         private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
             plate?.alignBackdrop()
@@ -134,13 +138,24 @@ internal class CompactGlassDock(
 
         fun refresh() {
             update()
+            if (host.get()?.windowVisibility != View.VISIBLE) return
             plate?.updateBackdrop()
             plate?.invalidateSelf()
         }
 
         fun wallpaperChanged() = plate?.wallpaperMoved(wallpaperChanged = true)
 
-        fun clearBackdrop(afterTransition: Boolean) = plate?.clearBackdrop(afterTransition)
+        fun clearBackdrop() = plate?.clearBackdrop()
+
+        fun stopTransition() = plate?.stopTransition()
+
+        fun followTransition() {
+            if (host.get()?.windowVisibility != View.VISIBLE) return
+            if (plate == null) update()
+            plate?.followTransition()
+        }
+
+        fun onWallpaperScaleChanged(scale: Float) = plate?.onWallpaperScaleChanged(scale)
 
         fun update(keepDuringLayout: Boolean = true) {
             val view = host.get() ?: return
@@ -148,15 +163,17 @@ internal class CompactGlassDock(
                 restore()
                 return
             }
-            // Home Up may provide its own background. Never replace it with a second plate.
+            if (view.windowVisibility != View.VISIBLE) return
+            // Home Up が背景を用意している場合はプレートを重ねない。
             if (view.background !== plate) {
                 restore()
                 if (view.background != null) return
             }
             try {
                 if (!measure(view)) {
-                    if (keepDuringLayout && plate != null && view.isShown) {
-                        // The icon row can be temporarily unavailable during a native transition.
+                    if (plate != null && !view.isShown) return
+                    if (plate != null && (keepDuringLayout || plate?.transitionActive == true)) {
+                        // ホームの遷移中は一時的にアイコン列を測定できないことがある。
                         if (!main.hasCallbacks(retryLayout)) main.postDelayed(retryLayout, 280L)
                     } else {
                         restore()
@@ -176,27 +193,42 @@ internal class CompactGlassDock(
             }
         }
 
+        // ホームの拡大縮小や平行移動は背景の採取位置だけに反映し、プレートの寸法には含めない。
+        private fun layoutOffsetInAncestor(view: View, ancestor: View, out: IntArray): Boolean {
+            var current = view
+            var x = 0
+            var y = 0
+            while (current !== ancestor) {
+                val parent = current.parent as? View ?: return false
+                x += current.left - parent.scrollX
+                y += current.top - parent.scrollY
+                current = parent
+            }
+            out[0] = x
+            out[1] = y
+            return true
+        }
+
         private fun measure(view: ViewGroup): Boolean {
             if (view.width <= 0 || view.height <= 0) return false
+            val root = view.rootView
+            if (!layoutOffsetInAncestor(view, root, hostOffset)) return false
+            val hostLeft = hostOffset[0]
+            val hostTop = hostOffset[1]
             iconRow.setEmpty()
             largestIcon = 0
-            view.getLocationInWindow(hostLocation)
-            for (index in 0 until view.childCount) measureIcon(view.getChildAt(index))
+            measureChildren(view, 0, 0)
             if (iconRow.isEmpty) return false
             val insets = view.rootWindowInsets
             val nav = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
-            val root = view.rootView
-            root.getLocationInWindow(rootLocation)
-            val hostLeft = hostLocation[0] - rootLocation[0]
-            val hostTop = hostLocation[1] - rootLocation[1]
             val frameLeft = ((nav?.left ?: 0) - hostLeft).coerceAtLeast(0)
             val frameRight = (root.width - (nav?.right ?: 0) - hostLeft).coerceAtMost(view.width)
             val frameBottom = (root.height - (nav?.bottom ?: 0) - hostTop).coerceAtMost(view.height)
             if (frameLeft >= frameRight || frameBottom <= 0 || iconRow.left < frameLeft ||
                 iconRow.right > frameRight || iconRow.top < 0 || iconRow.bottom > frameBottom) return false
 
-            // iOS 27's 402 pt portrait profile uses a 17 pt platter edge and an 80 pt icon.
-            // Its visible plate height is icon height + 2 × (35 pt grid inset − 17 pt edge + 8 pt icon inset).
+            // iOS 27 の縦画面幅 402 pt では、プレートの端は 17 pt、アイコンは 80 pt。
+            // プレートの高さはアイコンの高さに上下それぞれ（35 − 17 ＋ 8）pt を加える。
             val scale = largestIcon / 80f
             val side = (17 * scale).roundToInt().coerceAtMost(
                 minOf(iconRow.left - frameLeft, frameRight - iconRow.right),
@@ -215,21 +247,29 @@ internal class CompactGlassDock(
             return !plateBounds.isEmpty
         }
 
-        private fun measureIcon(child: View) {
+        private fun measureChildren(parent: ViewGroup, offsetX: Int, offsetY: Int) {
+            val originX = offsetX - parent.scrollX
+            val originY = offsetY - parent.scrollY
+            for (index in 0 until parent.childCount) {
+                val child = parent.getChildAt(index)
+                measureIcon(child, originX + child.left, originY + child.top)
+            }
+        }
+
+        private fun measureIcon(child: View, offsetX: Int, offsetY: Int) {
             if (child.visibility != View.VISIBLE || child.width <= 0 || child.height <= 0) return
             if (iconView.isInstance(child)) {
                 val style = iconStyle.invoke(child) ?: return
                 val size = itemSize.invoke(style) as Int
                 val center = iconCenter.invoke(child) as? Point ?: return
                 if (size <= 0 || size > 128 * density) return
-                child.getLocationInWindow(iconLocation)
-                val left = iconLocation[0] - hostLocation[0] + center.x - size / 2
-                val top = iconLocation[1] - hostLocation[1] + center.y - size / 2
+                val left = offsetX + center.x - size / 2
+                val top = offsetY + center.y - size / 2
                 iconRow.union(left, top, left + size, top + size)
                 largestIcon = maxOf(largestIcon, size)
                 return
             }
-            if (child is ViewGroup) for (index in 0 until child.childCount) measureIcon(child.getChildAt(index))
+            if (child is ViewGroup) measureChildren(child, offsetX, offsetY)
         }
 
         private fun restore() {
@@ -263,7 +303,9 @@ internal class CompactGlassDock(
             GlassDockWallpaper(view, main, worker, it, ::backdropChanged)
         }
         private val stream = (view as? RelativeLayout)?.let {
-            GlassDockStream(it, main, worker, material, ::streamChanged)
+            GlassDockStream(it, main, worker, material, ::streamChanged).apply {
+                onWallpaperScaleChanged(wallpaperMonitor.currentScale)
+            }
         }
         private var strength = -1
         private var corner = 0f
@@ -290,18 +332,32 @@ internal class CompactGlassDock(
             backdropChanged()
         }
 
+        val transitionActive get() = stream?.transitionActive == true
+
         fun alignBackdrop() = stream?.align()
+
+        fun onWallpaperScaleChanged(scale: Float) = stream?.onWallpaperScaleChanged(scale)
+
+        fun stopTransition() {
+            stream?.stopTransition()
+            if (stream?.supported != true) wallpaper?.clear()
+        }
+
+        fun followTransition() {
+            stream?.followTransition()
+            if (stream?.supported != true) wallpaper?.update(rect)
+        }
 
         fun wallpaperMoved(wallpaperChanged: Boolean = false) {
             if (wallpaperChanged) {
-                stream?.close()
+                stream?.refreshWallpaper()
                 updateBackdrop()
             }
             if (stream?.supported != true) wallpaper?.dirty(wallpaperChanged)
         }
 
-        fun clearBackdrop(afterTransition: Boolean = false) {
-            stream?.close(afterTransition)
+        fun clearBackdrop() {
+            stream?.close()
             wallpaper?.clear()
         }
 
@@ -323,7 +379,7 @@ internal class CompactGlassDock(
             if (rect.isEmpty || level() <= 0) return
             val night = dark()
             if (stream?.ownsPlate != true) {
-                // On return from Recents, the clear glass face is ready before its live edge.
+                // 履歴画面から戻るときは屈折の描画が始まるまで透明なガラス面を描く。
                 if (stream?.supported != true && canvas.isHardwareAccelerated && !drawLens(canvas, host, night)) {
                     blur?.draw(canvas)
                 }

@@ -11,7 +11,7 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Draws the wallpaper stream into the dock's compositor surface, with no GPU readback. */
+/** 壁紙ストリームを読み戻さず、ドックの描画面に直接描画する。 */
 internal class GlassDockRenderer : AutoCloseable {
     data class Shape(
         val width: Int,
@@ -27,6 +27,7 @@ internal class GlassDockRenderer : AutoCloseable {
         val strength: Float,
         val dark: Boolean,
         val edgeMix: Float = 0f,
+        val opacity: Float = 1f,
     )
 
     private val vertices = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
@@ -38,7 +39,9 @@ internal class GlassDockRenderer : AutoCloseable {
     private val appliedTransform = FloatArray(16)
     private var hasAppliedTransform = false
     private var display = EGL_NO_DISPLAY
+    private lateinit var config: EGLConfig
     private var context = EGL_NO_CONTEXT
+    private var pbuffer = EGL_NO_SURFACE
     private var target = EGL_NO_SURFACE
     private var initialized = false
     private var input: SurfaceTexture? = null
@@ -55,23 +58,26 @@ internal class GlassDockRenderer : AutoCloseable {
     private var material = -1
     private var appliedShape: Shape? = null
 
+    val started: Boolean get() = input != null
+    val hasOutput: Boolean get() = target != EGL_NO_SURFACE
+
     fun start(output: Surface, width: Int, height: Int): Surface {
         display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
         check(display != EGL_NO_DISPLAY && eglInitialize(display, null, 0, null, 0)) { "EGL display" }
         initialized = true
         val attributes = intArrayOf(
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT or EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE,
         )
         val configs = arrayOfNulls<EGLConfig>(1)
         val count = IntArray(1)
         check(eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) && count[0] > 0) { "EGL config" }
-        val config = checkNotNull(configs[0])
+        config = checkNotNull(configs[0])
         context = eglCreateContext(display, config, EGL_NO_CONTEXT, intArrayOf(EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE), 0)
         check(context != EGL_NO_CONTEXT) { "EGL context" }
-        target = eglCreateWindowSurface(display, config, output, intArrayOf(EGL_NONE), 0)
-        check(target != EGL_NO_SURFACE && eglMakeCurrent(display, target, target, context)) { "EGL target" }
-        eglSwapInterval(display, 0)
+        pbuffer = eglCreatePbufferSurface(display, config, intArrayOf(EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE), 0)
+        check(pbuffer != EGL_NO_SURFACE) { "EGL pbuffer" }
+        attachOutput(output)
 
         program = linkProgram()
         hasAppliedTransform = false
@@ -81,7 +87,9 @@ internal class GlassDockRenderer : AutoCloseable {
         sourceSize = glGetUniformLocation(program, "sourceSize")
         screenScale = glGetUniformLocation(program, "screenScale")
         material = glGetUniformLocation(program, "material")
-        // This context and vertex buffer belong exclusively to this renderer.
+        // 描画コンテキストと頂点バッファはこのレンダラーが専有する。
+        // 中央の透明な画素も前のバッファに混ぜずに上書きする。
+        glDisable(GL_BLEND)
         glUseProgram(program)
         glActiveTexture(GL_TEXTURE0)
         glEnableVertexAttribArray(position)
@@ -103,18 +111,45 @@ internal class GlassDockRenderer : AutoCloseable {
         input?.setOnFrameAvailableListener({ frameAvailable() }, handler)
     }
 
+    fun detachOutput() {
+        if (!hasOutput) return
+        // 出力がない間も同じコンテキストで壁紙の残りのフレームを取り込む。
+        val switched = eglMakeCurrent(display, pbuffer, pbuffer, context)
+        // コンテキスト喪失時も、終了処理を待たずに古い出力への接続を解除する。
+        if (!switched) eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
+        check(eglDestroySurface(display, target)) { "EGL detach" }
+        target = EGL_NO_SURFACE
+        check(switched) { "EGL pbuffer current" }
+    }
+
+    fun attachOutput(output: Surface) {
+        detachOutput()
+        target = eglCreateWindowSurface(display, config, output, intArrayOf(EGL_NONE), 0)
+        check(hasOutput && eglMakeCurrent(display, target, target, context)) { "EGL target" }
+        eglSwapInterval(display, 0)
+        // 同じ形状でも新しい出力にはまだ一度も描画していない。
+        appliedShape = null
+        lastTimestamp = Long.MIN_VALUE
+    }
+
     fun draw(shape: Shape, newFrame: Boolean): Boolean {
         val source = input ?: return false
         if (newFrame) {
             source.updateTexImage()
+            if (!hasOutput) {
+                // 切断中に取り込んだ空フレームを復帰直後の再描画に使わない。
+                hasFrame = false
+                lastTimestamp = Long.MIN_VALUE
+                return false
+            }
             val timestamp = source.timestamp
             if (hasFrame && timestamp == lastTimestamp) return false
             lastTimestamp = timestamp
             source.getTransformMatrix(transform)
             hasFrame = true
         }
-        // A texture callback may have presented the queued style before its own callback runs.
-        if (!hasFrame || (!newFrame && appliedShape === shape)) return false
+        // テクスチャの通知で、待機中のスタイルが先に描画される場合がある。
+        if (!hasOutput || !hasFrame || (!newFrame && appliedShape === shape)) return false
         Trace.beginSection(if (newFrame) "GlassDockStream.frame" else "GlassDockStream.style")
         try {
             glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture)
@@ -136,7 +171,7 @@ internal class GlassDockRenderer : AutoCloseable {
         val previous = appliedShape
         val viewportChanged = previous == null || previous.width != shape.width || previous.height != shape.height
         if (viewportChanged) glViewport(0, 0, shape.width, shape.height)
-        if (viewportChanged || previous == null || previous.leftInSource != shape.leftInSource ||
+        if (viewportChanged || previous.leftInSource != shape.leftInSource ||
             previous.topInSource != shape.topInSource
         ) {
             glUniform4f(dockBounds, shape.leftInSource, shape.topInSource, shape.width.toFloat(), shape.height.toFloat())
@@ -148,9 +183,9 @@ internal class GlassDockRenderer : AutoCloseable {
             glUniform2f(screenScale, shape.screenScaleX, shape.screenScaleY)
         }
         if (previous == null || previous.corner != shape.corner || previous.density != shape.density ||
-            previous.strength != shape.strength || previous.edgeMix != shape.edgeMix
+            previous.strength != shape.strength || previous.edgeMix != shape.edgeMix || previous.opacity != shape.opacity
         ) {
-            glUniform4f(material, shape.corner, shape.density, shape.strength, shape.edgeMix)
+            glUniform4f(material, shape.corner, shape.density, shape.strength, shape.edgeMix * shape.opacity.coerceIn(0f, 1f))
         }
         appliedShape = shape
     }
@@ -165,6 +200,9 @@ internal class GlassDockRenderer : AutoCloseable {
         if (program != 0) glDeleteProgram(program)
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
         if (target != EGL_NO_SURFACE) eglDestroySurface(display, target)
+        target = EGL_NO_SURFACE
+        if (pbuffer != EGL_NO_SURFACE) eglDestroySurface(display, pbuffer)
+        pbuffer = EGL_NO_SURFACE
         if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context)
         eglTerminate(display)
         eglReleaseThread()
@@ -222,7 +260,7 @@ internal class GlassDockRenderer : AutoCloseable {
             }
         """
 
-        // These are the dock optics from GlassLens, evaluated on an external GPU texture.
+        // GlassLens と同じドックの屈折処理を外部テクスチャに適用する。
         const val FRAGMENT = """#extension GL_OES_EGL_image_external : require
             precision highp float;
             varying vec2 uv;

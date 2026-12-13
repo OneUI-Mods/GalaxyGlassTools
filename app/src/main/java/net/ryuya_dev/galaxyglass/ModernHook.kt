@@ -7,7 +7,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 
-/** Project-local adapter for API 102's interceptor chain. */
+/** API 102 のフックチェーンを扱うプロジェクト共通のアダプター。 */
 object ModernHook {
     @Volatile private var module: XposedModule? = null
 
@@ -47,10 +47,14 @@ object ModernHook {
     }
 
     @JvmStatic
-    fun hookMethod(executable: Executable, callback: Callback): Handle {
+    @JvmOverloads
+    fun hookMethod(
+        executable: Executable, callback: Callback, priority: Int = XposedInterface.PRIORITY_DEFAULT,
+    ): Handle {
         val handle =
             requireModule()
                 .hook(executable)
+                .setPriority(priority)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
                     GlassHookDispatch.invoke(chain) {

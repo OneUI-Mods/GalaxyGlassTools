@@ -17,7 +17,10 @@ import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.Trace
+import android.view.Choreographer
 import android.view.Display
 import android.view.Surface
 import android.view.SurfaceControl
@@ -33,12 +36,18 @@ import android.widget.RelativeLayout
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Composes only the wallpaper mirror into a dock-sized GPU stream while Home is visible. */
+/** 親のパディングに重なる分は負の余白にして、右端・下端での縮小を防ぐ。 */
+internal fun dockTrailingMargin(hostSize: Int, trailingPadding: Int, outputEnd: Int): Int =
+    hostSize - trailingPadding - outputEnd
+
+/** ホームの表示中、壁紙のミラーだけをドック用の描画面に合成する。 */
 @RequiresApi(33)
 internal class GlassDockStream(
     host: RelativeLayout,
@@ -56,51 +65,107 @@ internal class GlassDockStream(
     private val movementMargin = ceil(20 * density).toInt()
     private val transform = Matrix()
     private val physicalBounds = RectF()
+    private val choreographer = Choreographer.getInstance()
+    private var wallpaperScale = 1f
+    private var trackUntil = 0L
+    private var framePosted = false
+    private val pendingAlign = Runnable { align() }
+    private val frame = Choreographer.FrameCallback {
+        framePosted = false
+        // 同じアニメーション処理中に倍率が届いた場合は、描画前の位置確定を待つ。
+        if (!main.hasCallbacks(pendingAlign)) align()
+    }
+    private var latest: Update? = null
+    private val power = host.context.getSystemService(PowerManager::class.java)
     private val keyguard = host.context.getSystemService(KeyguardManager::class.java)
-    // Resource delivery must run even after GlassHost cancels its own callbacks on hot reload.
+    // ホットリロードで GlassHost のコールバックが解除された後もリソースを受け取る。
     private val resourceDelivery = Handler(main.looper)
     private var session: Session? = null
     private var failed = false
-    // Failures in a row without a drawn frame. A transient failure is retried on the next visit to Home.
+    // 初回描画前の連続失敗数。一時的な失敗なら次回のホーム表示時に再試行する。
     private var failures = 0
     private var pending: Update? = null
     private var checkingKeyguard = false
-    private var accessGeneration = 0L
+    private var keyguardGeneration = 0L
     private val windowReleases = mutableListOf<Runnable>()
 
     val supported: Boolean get() = !failed
     val ownsPlate: Boolean get() = session != null
+    val transitionActive: Boolean get() = wallpaperScale != 1f || SystemClock.uptimeMillis() < trackUntil
 
     fun update(bounds: Rect, radius: Float, strength: Int, dark: Boolean) {
-        val host = visibleHost()
-        if (host == null) {
-            close(afterTransition = true)
-            return
-        }
-        if (session == null && (bounds.isEmpty || !host.hasWindowFocus())) return
-        pending = Update(Rect(bounds), radius, strength, dark)
+        if (bounds.isEmpty) return
+        latest = Update(Rect(bounds), radius, strength, dark)
+        requestUpdate()
+    }
+
+    private fun requestUpdate() {
+        if (failed || visibleHost() == null) return
+        pending = latest
         checkKeyguard()
     }
 
+    fun refreshWallpaper() {
+        session?.refreshMirror = true
+    }
+
+    fun stopTransition() {
+        stopTracking()
+        session?.setMirrorVisible(false)
+    }
+
+    private fun stopTracking() {
+        main.removeCallbacks(pendingAlign)
+        if (framePosted) choreographer.removeFrameCallback(frame)
+        framePosted = false
+        trackUntil = 0L
+    }
+
+    fun followTransition() {
+        if (visibleHost() == null) return
+        if (failed && failures < MAX_FAILURES) {
+            failed = false
+            changed()
+        }
+        trackUntil = SystemClock.uptimeMillis() + TRANSITION_MS
+        // 既存の出力はすぐに再開し、新規作成と画面寸法の更新はロック確認後に行う。
+        align()
+        requestUpdate()
+    }
+
+    fun onWallpaperScaleChanged(scale: Float) {
+        if (wallpaperScale == scale) return
+        wallpaperScale = scale
+        if (visibleHost() != null) {
+            trackMotion()
+            // ビューが再描画されない壁紙ズームの終盤だけ、フレーム処理直後に追従する。
+            if (!main.hasCallbacks(pendingAlign)) main.post(pendingAlign)
+        }
+    }
+
+    private fun trackMotion() {
+        trackUntil = maxOf(trackUntil, SystemClock.uptimeMillis() + MOTION_MS)
+    }
+
     private fun visibleHost(): RelativeLayout? = owner.get()?.takeIf {
-        !failed && it.isAttachedToWindow && it.isShown && it.windowVisibility == View.VISIBLE
+        it.isAttachedToWindow && it.windowVisibility == View.VISIBLE
     }
 
     private fun checkKeyguard() {
         if (checkingKeyguard || pending == null) return
         checkingKeyguard = true
-        val generation = accessGeneration
+        val generation = keyguardGeneration
         try {
             worker.execute {
                 Trace.beginSection("GlassDockStream.keyguard")
                 val unlocked = try {
-                    runCatching { keyguard?.isKeyguardLocked == false }.getOrDefault(false)
+                    runCatching { power?.isInteractive == true && keyguard?.isKeyguardLocked == false }.getOrDefault(false)
                 } finally {
                     Trace.endSection()
                 }
                 main.post {
                     checkingKeyguard = false
-                    if (generation == accessGeneration) {
+                    if (generation == keyguardGeneration) {
                         val update = pending
                         pending = null
                         if (!unlocked) close()
@@ -118,8 +183,6 @@ internal class GlassDockStream(
     private fun updateUnlocked(update: Update) {
         val host = visibleHost() ?: return
         val (bounds, radius, strength, dark) = update
-        // Recents and the shade can claim focus while the user can still see the dock.
-        if (bounds.isEmpty || !host.hasWindowFocus()) return
         val display = host.display ?: return
         val screen = host.context.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds ?: return
         if (screen.isEmpty) return
@@ -135,63 +198,81 @@ internal class GlassDockStream(
         val current = session
         if (current != null && current.source.screen == screen && current.source.refreshRate == rate &&
             current.source.crop.contains(crop)) {
-            current.update(host, bounds, shape(bounds, current.source.crop, radius, strength, dark))
+            current.update(host, bounds, shape(bounds, current.source, radius, strength, dark))
+            align()
             return
         }
-        // Keep the same source through the scale and translation of a return to Home.
-        val bottomBand = Rect(0, screen.height() * 3 / 4, screen.width(), screen.height())
+        // ホーム復帰時の拡大縮小、移動、壁紙ズームを同じ切り出し領域で扱う。
+        val bottomBand = Rect(0, screen.height() * 2 / 3, screen.width(), screen.height())
         val sourceCrop = if (bottomBand.contains(crop)) bottomBand else crop.apply {
             inset(-movementMargin, -movementMargin)
-            intersect(0, 0, screen.width(), screen.height())
+            if (!intersect(0, 0, screen.width(), screen.height())) return
         }
         releaseSession(afterTransition = true)
-        val next = Session(
-            host, SourceArea(sourceCrop, screen, rate), bounds,
-            shape(bounds, sourceCrop, radius, strength, dark),
-        )
+        val source = SourceArea(sourceCrop, screen, rate)
+        val next = Session(host, source, bounds, shape(bounds, source, radius, strength, dark))
         session = next
         try {
             next.attach(host)
+            align()
             changed()
         } catch (error: Exception) {
             fail(next, error)
         }
     }
 
-    private fun shape(bounds: Rect, crop: Rect, radius: Float, strength: Int, dark: Boolean) =
-        GlassDockRenderer.Shape(
-            bounds.width(), bounds.height(), physicalBounds.left - crop.left, physicalBounds.top - crop.top,
-            physicalBounds.width() / bounds.width(), physicalBounds.height() / bounds.height(),
-            crop.width(), crop.height(), radius, density, strength / 100f, dark,
+    private fun sample(width: Int, height: Int, crop: Rect, wallpaper: BackdropTransform) =
+        GlassDockWallpaperTransform.mapDockSample(
+            physicalBounds.left, physicalBounds.top, width.toFloat(), height.toFloat(),
+            physicalBounds.width(), physicalBounds.height(), crop.left, crop.top, wallpaper,
         )
 
-    fun align() {
-        val active = session ?: return
-        val host = owner.get() ?: return
-        var view: View? = host
-        var visible = host.windowVisibility == View.VISIBLE
-        while (visible && view != null) {
-            visible = view.visibility == View.VISIBLE && view.alpha > 0f
-            view = view.parent as? View
-        }
-        active.setSourceVisible(visible)
-        // Follow the dock while Home animates in; focus arrives only after the transition ends.
-        if (visible) active.alignOutput()
+    private fun wallpaperTransform(source: SourceArea) = GlassDockWallpaperTransform.computeWallpaperTransform(
+        wallpaperScale, source.screen.width(), source.screen.height(),
+    )
+
+    private fun shape(bounds: Rect, source: SourceArea, radius: Float, strength: Int, dark: Boolean): GlassDockRenderer.Shape {
+        val crop = source.crop
+        val sample = sample(bounds.width(), bounds.height(), crop, wallpaperTransform(source))
+        return GlassDockRenderer.Shape(
+            bounds.width(), bounds.height(), sample.leftInSource, sample.topInSource,
+            sample.screenScaleX, sample.screenScaleY, crop.width(), crop.height(),
+            radius, density, strength / 100f, dark, opacity = effectiveAlpha(owner.get()),
+        )
     }
 
-    fun close(afterTransition: Boolean = false) {
-        accessGeneration++
-        pending = null
-        if (afterTransition && failed && failures < MAX_FAILURES) {
-            failed = false
-            changed()
+    private fun effectiveAlpha(host: View?): Float {
+        var view = host
+        var alpha = 1f
+        while (view != null) {
+            if (view.visibility != View.VISIBLE) return 0f
+            alpha *= view.alpha
+            view = view.parent as? View
         }
-        releaseSession(afterTransition)
-        if (!afterTransition) {
-            for (release in windowReleases.toList()) {
-                main.removeCallbacks(release)
-                release.run()
-            }
+        return alpha.coerceIn(0f, 1f)
+    }
+
+    fun align() {
+        main.removeCallbacks(pendingAlign)
+        val active = session ?: return
+        val host = active.visibleOutputHost() ?: return stopTransition()
+        active.alignOutput(effectiveAlpha(host), wallpaperTransform(active.source))
+        active.setMirrorVisible(true)
+        // 静止中は予約しない。描画前の通知と同じフレームに重複して予約しない。
+        if (session === active && !framePosted && transitionActive) {
+            framePosted = true
+            choreographer.postFrameCallback(frame)
+        }
+    }
+
+    fun close() {
+        keyguardGeneration++
+        pending = null
+        stopTracking()
+        releaseSession(afterTransition = false)
+        for (release in windowReleases.toList()) {
+            main.removeCallbacks(release)
+            release.run()
         }
     }
 
@@ -239,10 +320,12 @@ internal class GlassDockStream(
         initialShape: GlassDockRenderer.Shape,
     ) : SurfaceHolder.Callback {
         private val outputBounds = Rect(initialBounds)
+        private val lastBounds = RectF()
+        private var lastWallpaper = GlassDockWallpaperTransform.IDENTITY
         private val output = SurfaceView(host.context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            // The compositor places this behind the launcher window. Native icons and the rim
-            // draw on top, independently of when the next wallpaper frame arrives.
+            // 描画面をホームのウィンドウの背後に配置する。
+            // アイコンと縁取りは壁紙の次のフレームを待たずに手前に描画する。
             holder.setFormat(PixelFormat.TRANSLUCENT)
             holder.addCallback(this@Session)
         }
@@ -264,13 +347,16 @@ internal class GlassDockStream(
         }
         private var thread: HandlerThread? = null
         @Volatile private var graphics: Handler? = null
-        @Volatile private var virtualDisplay: VirtualDisplay? = null
-        private var sourceSurface: Surface? = null
-        @Volatile private var sourceVisible = true
+        // SurfaceHolder は同じ Surface を再利用するため、出力の世代を別に識別する。
+        @Volatile private var outputToken: Any? = null
+        private var virtualDisplay: VirtualDisplay? = null
+        @Volatile private var mirrorVisible = false
         private var presentation: Presentation? = null
         private var mirror: SurfaceControl? = null
+        private var mirrorTarget: SurfaceView? = null
+        var refreshMirror = false
         @Volatile private var mirrorGeneration = 0L
-        @Volatile private var attached = false
+        private var mirrorPending = false
         @Volatile private var closed = false
         @Volatile private var shape = initialShape
         private val renderer = GlassDockRenderer()
@@ -282,6 +368,8 @@ internal class GlassDockStream(
         }
         private var ready = false
 
+        fun visibleOutputHost(): RelativeLayout? = if (outputToken != null) visibleHost() else null
+
         fun attach(host: RelativeLayout) {
             host.addView(container, 0, layout(host))
         }
@@ -292,6 +380,8 @@ internal class GlassDockStream(
                 addRule(RelativeLayout.ALIGN_PARENT_TOP)
                 leftMargin = outputBounds.left - host.paddingLeft
                 topMargin = outputBounds.top - host.paddingTop
+                rightMargin = dockTrailingMargin(host.width, host.paddingRight, outputBounds.right)
+                bottomMargin = dockTrailingMargin(host.height, host.paddingBottom, outputBounds.bottom)
             }
 
         fun update(host: RelativeLayout, bounds: Rect, shape: GlassDockRenderer.Shape) {
@@ -302,50 +392,60 @@ internal class GlassDockStream(
             val next = shape.copy(edgeMix = this.shape.edgeMix)
             if (this.shape == next) return
             this.shape = next
+            lastBounds.setEmpty()
             container.invalidate()
             requestStyle()
         }
 
-        fun alignOutput() {
-            if (!output.isAttachedToWindow || output.width != shape.width || output.height != shape.height) return
+        fun alignOutput(effectiveAlpha: Float, wallpaper: BackdropTransform, requestDraw: Boolean = true) {
+            val outputWidth = output.width
+            val outputHeight = output.height
+            if (!output.isAttachedToWindow || outputWidth <= 0 || outputHeight <= 0) return
+            val old = shape
             transform.reset()
             output.transformMatrixToGlobal(transform)
-            physicalBounds.set(0f, 0f, output.width.toFloat(), output.height.toFloat())
+            physicalBounds.set(0f, 0f, outputWidth.toFloat(), outputHeight.toFloat())
             transform.mapRect(physicalBounds)
-            val old = shape
-            val x = physicalBounds.left - source.crop.left
-            val y = physicalBounds.top - source.crop.top
-            val scaleX = physicalBounds.width() / old.width
-            val scaleY = physicalBounds.height() / old.height
-            if (old.leftInSource == x && old.topInSource == y && old.screenScaleX == scaleX && old.screenScaleY == scaleY) {
-                return
-            }
-            shape = old.copy(leftInSource = x, topInSource = y, screenScaleX = scaleX, screenScaleY = scaleY)
-            requestStyle()
+            if (lastBounds == physicalBounds && lastWallpaper == wallpaper && old.opacity == effectiveAlpha &&
+                old.width == outputWidth && old.height == outputHeight) return
+            lastBounds.set(physicalBounds)
+            lastWallpaper = wallpaper
+            trackMotion()
+            val sample = sample(outputWidth, outputHeight, source.crop, wallpaper)
+            val next = old.copy(
+                width = outputWidth, height = outputHeight,
+                leftInSource = sample.leftInSource, topInSource = sample.topInSource,
+                screenScaleX = sample.screenScaleX, screenScaleY = sample.screenScaleY, opacity = effectiveAlpha,
+            )
+            if (old == next) return
+            shape = next
+            if (requestDraw) requestStyle()
         }
 
-        fun setSourceVisible(visible: Boolean) {
-            if (visible == sourceVisible) return
-            sourceVisible = visible
-            if (!ready) {
-                main.removeCallbacks(startTimeout)
-                if (visible) main.postDelayed(startTimeout, SOURCE_TIMEOUT_MS)
+        fun setMirrorVisible(visible: Boolean) {
+            if (!ready && virtualDisplay != null) {
+                if (!visible) main.removeCallbacks(startTimeout)
+                else if (!main.hasCallbacks(startTimeout)) main.postDelayed(startTimeout, SOURCE_TIMEOUT_MS)
             }
-            val display = virtualDisplay ?: return
-            val surface = sourceSurface ?: return
-            graphics?.post {
-                if (!closed && sourceVisible == visible) {
-                    Trace.beginSection(if (visible) "GlassDockStream resume source" else "GlassDockStream suspend source")
-                    try {
-                        // Keep the dock's output and final image attached. The compositor
-                        // need not render the wallpaper mirror while the dock is invisible.
-                        display.surface = if (visible) surface else null
-                    } catch (error: RuntimeException) {
-                        HookEntry.log("GLASS_DOCK_SOURCE_VISIBILITY ${error.javaClass.simpleName}")
-                    } finally {
-                        Trace.endSection()
+            try {
+                if (mirror?.isValid == false) detachMirror()
+                if (visible && (refreshMirror || (mirror == null && !mirrorPending))) {
+                    val target = mirrorTarget
+                    if (target != null && target.holder.surface.isValid && target.width > 0 && target.height > 0) {
+                        requestMirror(target, target.width, target.height)
                     }
                 }
+                val layer = mirror ?: return
+                if (mirrorVisible == visible) return
+                // 仮想ディスプレイの出力を切り離すと、復帰しても壁紙の供給が止まる端末がある。
+                mirrorVisible = visible
+                SurfaceControl.Transaction().use { it.setVisibility(layer, visible).apply() }
+                if (visible) {
+                    refractionFade?.resume()
+                    requestStyle()
+                } else refractionFade?.pause()
+            } catch (error: RuntimeException) {
+                fail(this, error)
             }
         }
 
@@ -356,50 +456,61 @@ internal class GlassDockStream(
         override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            if (closed || graphics != null || !holder.surface.isValid) return
             val target = holder.surface
-            val crop = source.crop
-            val sampleWidth = (crop.width() + 1) / 2
-            val sampleHeight = (crop.height() + 1) / 2
-            val renderThread = HandlerThread("OneUiDockGlass").apply { start() }
-            thread = renderThread
-            val handler = Handler(renderThread.looper)
-            graphics = handler
+            if (closed || !target.isValid) return
+            val token = Any()
+            outputToken = token
+            val handler = graphics ?: run {
+                val renderThread = HandlerThread("OneUiDockGlass").apply { start() }
+                thread = renderThread
+                Handler(renderThread.looper).also { graphics = it }
+            }
+            // 接続直後の描画に最新の位置と倍率を渡し、接続前の出力には描画を予約しない。
+            owner.get()?.let { host ->
+                alignOutput(effectiveAlpha(host), wallpaperTransform(source), requestDraw = false)
+            }
             handler.post {
-                if (!closed) {
-                    try {
-                        val source = renderer.start(target, sampleWidth, sampleHeight)
-                        renderer.observe(handler) { present(newFrame = true) }
-                        main.post {
-                            if (!closed) try {
-                                showSource(source, sampleWidth, sampleHeight)
-                            } catch (error: Exception) {
-                                fail(this, error)
-                            }
-                        }
-                    } catch (error: Exception) {
-                        main.post { fail(this, error) }
+                if (closed || outputToken !== token || !target.isValid) return@post
+                try {
+                    // 初回の処理が実行前に取り消されることもあるため、開始済みかは描画側で判定する。
+                    if (renderer.started) {
+                        renderer.attachOutput(target)
+                        present(newFrame = false)
+                        return@post
                     }
+                    val sampleWidth = (source.crop.width() + 1) / 2
+                    val sampleHeight = (source.crop.height() + 1) / 2
+                    val surface = renderer.start(target, sampleWidth, sampleHeight)
+                    renderer.observe(handler) { present(newFrame = true) }
+                    main.post {
+                        if (!closed) try {
+                            showSource(surface, sampleWidth, sampleHeight)
+                        } catch (error: Exception) {
+                            fail(this, error)
+                        }
+                    }
+                } catch (error: Exception) {
+                    main.post { fail(this, error) }
                 }
             }
+            // 出力の接続を先にキューへ入れ、ミラー再表示後の最初のフレームを新しい出力で受ける。
+            followTransition()
         }
 
-        private fun showSource(surface: Surface, width: Int, height: Int) {
+        private fun showSource(sourceSurface: Surface, width: Int, height: Int) {
             val context = container.context
-            sourceSurface = surface
-            val sourceOutput = surface.takeIf { sourceVisible }
             val displays = checkNotNull(context.getSystemService(DisplayManager::class.java))
             val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
             val dpi = context.resources.displayMetrics.densityDpi
             val display = if (Build.VERSION.SDK_INT >= 34) {
                 val config = VirtualDisplayConfig.Builder("One UI dock wallpaper", width, height, dpi)
                     .setFlags(flags)
-                    .setSurface(sourceOutput)
+                    .setSurface(sourceSurface)
                     .setRequestedRefreshRate(source.refreshRate)
                     .build()
                 displays.createVirtualDisplay(config)
             } else {
-                displays.createVirtualDisplay("One UI dock wallpaper", width, height, dpi, sourceOutput, flags)
+                displays.createVirtualDisplay("One UI dock wallpaper", width, height, dpi, sourceSurface, flags)
             }
             virtualDisplay = checkNotNull(display) { "Wallpaper display not available" }
             val window = Presentation(context, display.display)
@@ -411,20 +522,19 @@ internal class GlassDockStream(
                     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        if (!closed) try {
-                            requestMirror(this@apply, width, height)
-                        } catch (error: Exception) {
-                            fail(this@Session, error)
-                        }
+                        if (closed) return
+                        refreshMirror = true
+                        setMirrorVisible(visibleOutputHost() != null)
                     }
 
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
                         mirrorGeneration++
-                        attached = false
+                        mirrorPending = false
                         runCatching { detachMirror() }
                     }
                 })
             }
+            mirrorTarget = target
             window.setContentView(target, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             window.window?.apply {
                 setBackgroundDrawableResource(android.R.color.transparent)
@@ -441,10 +551,12 @@ internal class GlassDockStream(
             }
             window.show()
             window.window?.insetsController?.hide(WindowInsets.Type.systemBars())
-            if (sourceVisible) main.postDelayed(startTimeout, SOURCE_TIMEOUT_MS)
+            setMirrorVisible(visibleOutputHost() != null)
         }
 
         private fun requestMirror(target: SurfaceView, width: Int, height: Int) {
+            refreshMirror = false
+            mirrorPending = true
             val generation = ++mirrorGeneration
             worker.execute {
                 if (closed || generation != mirrorGeneration) return@execute
@@ -465,6 +577,7 @@ internal class GlassDockStream(
                 }
                 val layer = result.getOrNull()
                 if (!resourceDelivery.post {
+                        if (generation == mirrorGeneration) mirrorPending = false
                         if (closed || generation != mirrorGeneration || !target.holder.surface.isValid) {
                             layer?.release()
                             return@post
@@ -492,28 +605,32 @@ internal class GlassDockStream(
             val crop = source.crop
             val scaleX = width.toFloat() / crop.width()
             val scaleY = height.toFloat() / crop.height()
+            mirrorVisible = visibleOutputHost() != null
             SurfaceControl.Transaction().use {
                 it.reparent(layer, parent)
                     .setCrop(layer, Rect(0, 0, source.screen.width(), source.screen.height()))
                     .setScale(layer, scaleX, scaleY)
                     .setPosition(layer, -crop.left * scaleX, -crop.top * scaleY)
-                    .setVisibility(layer, true)
-                // The wallpaper app votes for a lower rate on this private display. Compose its
-                // mirror at the dock's source rate so the glass follows Home at 120 Hz.
+                    .setVisibility(layer, mirrorVisible)
+                // 仮想ディスプレイでは壁紙アプリが低い更新頻度を要求するため、
+                // ホームの最大 120 Hz の描画に合わせてミラーの更新頻度を指定する。
                 it.setFrameRate(layer, source.refreshRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     Surface.CHANGE_FRAME_RATE_ALWAYS)
                 it.setFrameRate(parent, source.refreshRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     Surface.CHANGE_FRAME_RATE_ALWAYS)
                 it.apply()
             }
-            attached = true
+            if (mirrorVisible) refractionFade?.resume()
             HookEntry.log("GLASS_DOCK_STREAM_MIRRORED ${width}x$height at ${virtualDisplay?.display?.refreshRate} Hz")
         }
 
         private fun detachMirror() {
             val surface = mirror ?: return
             mirror = null
+            mirrorVisible = false
+            refractionFade?.pause()
             try {
+                if (!surface.isValid) return
                 SurfaceControl.Transaction().use { it.reparent(surface, null).apply() }
             } finally {
                 surface.release()
@@ -521,10 +638,13 @@ internal class GlassDockStream(
         }
 
         private fun present(newFrame: Boolean) {
-            // A closed session's thread may still drain queued work.
-            if (closed || !attached || graphics?.looper !== android.os.Looper.myLooper()) return
+            // 終了済みのセッションでも、待ち行列の処理が残っている場合がある。
+            if (closed || graphics?.looper !== android.os.Looper.myLooper()) return
+            val current = shape
+            // 出力切断後も入力キューに残ったフレームは消化する。
+            if (renderer.hasOutput && (outputToken == null || !mirrorVisible)) return
             try {
-                if (renderer.draw(shape, newFrame) && !drewFrame) {
+                if (renderer.draw(current, newFrame) && !drewFrame) {
                     drewFrame = true
                     main.post {
                         if (!closed) {
@@ -539,27 +659,47 @@ internal class GlassDockStream(
                                     requestStyle()
                                 }
                                 start()
+                                if (!mirrorVisible) pause()
                             }
                             HookEntry.log("GLASS_DOCK_STREAM_DRAWN")
                         }
                     }
                 }
             } catch (error: Exception) {
-                // The output may have been released while this draw was queued.
+                // 描画の待機中に出力先が解放される場合がある。
                 if (closed || graphics?.looper !== android.os.Looper.myLooper()) return
                 main.post { fail(this, error) }
             }
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
-            if (!closed) main.post {
-                if (session === this) this@GlassDockStream.close(afterTransition = true)
+            outputToken = null
+            if (!closed) stopTracking()
+            setMirrorVisible(false)
+            val handler = graphics ?: return
+            val detached = CountDownLatch(1)
+            // 待機中のフレームよりも出力の切断を優先する。
+            val posted = handler.postAtFrontOfQueue {
+                try {
+                    renderer.detachOutput()
+                } catch (error: Exception) {
+                    main.post { fail(this, error) }
+                } finally {
+                    detached.countDown()
+                }
+            }
+            if (!posted) return
+            try {
+                if (!detached.await(OUTPUT_DETACH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    HookEntry.log("GLASS_DOCK_OUTPUT_DETACH_TIMEOUT")
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
 
         fun close(afterTransition: Boolean) {
             closed = true
-            attached = false
             ready = false
             main.removeCallbacks(startTimeout)
             refractionFade?.cancel()
@@ -568,21 +708,24 @@ internal class GlassDockStream(
             val oldWindow = presentation
             val oldDisplay = virtualDisplay
             presentation = null
+            mirrorTarget = null
             virtualDisplay = null
-            sourceSurface = null
             graphics?.post { renderer.close() }
             (container.parent as? RelativeLayout)?.removeView(container)
             thread?.quitSafely()
             graphics = null
             thread = null
-            // The mirror and dock output are already detached. Dismissing the source
-            // Presentation can wait on HWUI, so let the launcher finish its transition first.
+            // ミラーとドックの出力は切り離し済み。HWUI の待機が発生しうるため、
+            // 仮想ディスプレイのウィンドウ解放はホームの遷移後まで遅らせる。
             releaseWindow(oldWindow, oldDisplay, afterTransition)
         }
     }
 
     private companion object {
+        const val MOTION_MS = 160L
+        const val TRANSITION_MS = 400L
         const val WINDOW_RELEASE_DELAY_MS = 350L
+        const val OUTPUT_DETACH_TIMEOUT_MS = 250L
         const val SOURCE_TIMEOUT_MS = 2_500L
         const val MAX_FAILURES = 5
     }

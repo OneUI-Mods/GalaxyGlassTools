@@ -8,7 +8,7 @@ import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.util.concurrent.Executor
 
-/** Adds light to native dock and popup folder backgrounds, below folder content. */
+/** ドックとポップアップフォルダの背景に、コンテンツの下から光沢を加える。 */
 @RequiresApi(33)
 internal class GlassHomeSurfaces(
     context: Context,
@@ -88,7 +88,11 @@ internal class GlassHomeSurfaces(
 
     fun wallpaperChanged() = dock.wallpaperChanged()
 
-    fun clearDockBackdrops(afterTransition: Boolean = false) = dock.clearBackdrops(afterTransition)
+    fun clearDockBackdrops() = dock.clearBackdrops()
+
+    fun stopDockTransition() = dock.stopTransition()
+
+    fun followDockTransition() = dock.followTransition()
 
     private fun safely(action: () -> Unit) {
         try {
@@ -100,7 +104,7 @@ internal class GlassHomeSurfaces(
 
 }
 
-/** The workspace allocates a cell to these views, which can contain transparent areas. */
+/** ワークスペース上でセルを占有するビューには透明部分も含まれる。 */
 internal fun isHomeWidgetBoundary(view: View): Boolean = view is android.appwidget.AppWidgetHostView ||
     view.javaClass.name == "com.honeyspace.ui.common.widget.WidgetHostViewContainer" ||
     view.javaClass.name == "com.honeyspace.ui.honeypots.stackedwidget.presentation.StackedWidgetContainer"
