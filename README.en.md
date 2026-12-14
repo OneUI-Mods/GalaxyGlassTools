@@ -1,23 +1,46 @@
 # Galaxy Glass Tools
 
-This prerelease installs on Android 15 (API 35) or later. Experimental support covers the One UI Home dock and long-press menu on Android 15 Galaxy devices, plus Samsung Capture on Android 16 Galaxy devices.
+[日本語](README.md) · [English](README.en.md) · [Developer guide](docs/development.md)
 
-[日本語](README.md) · English · [Developer guide](docs/development.md)
+Galaxy Glass Tools is a Vector/libxposed module that adds glass effects to Galaxy SystemUI, One UI Home, Samsung Capture, and system apps with screens. You can configure the Quick Panel, notifications and lock screen, volume panel, Home folders and dock, and capture controls independently.
 
-An Android module for glass effects in Galaxy SystemUI, One UI Home, Samsung Capture and system apps with screens. Configure the Quick Panel, notifications and lock screen, volume panel, Home folders and dock, and capture controls independently.
+## Compatibility
 
-1. Install Galaxy Glass Tools.
-2. For an existing setup, update to One UI Home Tweaks 0.21.52 and Galaxy Capture Tools 0.4.15 or later. The app imports the previous glass settings once.
-3. Enable Galaxy Glass Tools in Vector or another libxposed API 102 manager and select SystemUI, One UI Home and Samsung Capture as needed.
-4. Choose the features in the **Targets** tab. To include other system apps, select **Add all system apps to scope** and approve the request in your Xposed manager.
-5. Reopen those apps or reload the selected SystemUI and launcher processes.
+The stable release `v0.4.65` installs on Galaxy devices running Android 15 (API 35) or later.
 
-The system-app adapter styles toolbars, tabs, search bars, navigation, cards, dialogs, popups, and bottom sheets. It includes dedicated drawing paths for the share sheet, Samsung Keyboard backgrounds and candidates, and the preinstalled Chrome toolbar. The SystemUI adapter covers DeX title bars. To use it in a work profile, add that profile's system apps to the Vector scope.
+- **Android 15** — Glass effects are available for the One UI Home dock and long-press menu.
+- **Android 16** — You also get Samsung Capture support and can add other system apps to the scope in bulk.
+- **Android 17 and later** — SystemUI is also supported. The module dynamically checks each target app's classes, methods, and fields to determine which effects to apply, without restricting support to specific devices or builds.
+
+The dock checks its own method signatures, so it can work even when other Home effects are unavailable. In `v0.4.65`, the dock's glass background smoothly follows the wallpaper as it zooms and shifts when you open, close, or switch apps.
+
+## Installation and setup
+
+1. Install Galaxy Glass Tools. You can preview glass effects in the app before enabling the module.
+2. If migrating, update One UI Home Tweaks to 0.21.52 and Galaxy Capture Tools to 0.4.15 or later. Galaxy Glass Tools imports your previous glass settings once.
+3. Enable Galaxy Glass Tools in Vector or another libxposed API 102 manager and select SystemUI, One UI Home, and Samsung Capture as needed.
+4. Choose the features you want in the **Targets** tab. To include other system apps, select **Add all system apps to scope** and approve the request in your manager.
+5. Reopen the affected apps. For SystemUI and One UI Home, you can reload the relevant processes to apply your settings.
+
+## System app scope
+
+Glass effects apply to standard toolbars, tabs, search bars, navigation, cards, dialogs, popups, and bottom sheets. The share sheet, Samsung Keyboard backgrounds and suggestions, and the preinstalled Chrome toolbar have dedicated rendering support. The SystemUI scope includes DeX title bars.
+
+When you add system apps in bulk, Galaxy Glass Tools skips system daemons without a user interface. For a work profile, add that profile's system apps to the Vector scope separately.
 
 Authentication screens, protected windows, and the keyboard during password entry retain their native appearance.
 
-On Galaxy devices running Android 17 or later, glass effects are enabled dynamically without hardcoded build or fingerprint locks whenever the host's classes, method signatures, and field types match. The dock checks its own method signatures, so it can work on launchers where some Home effects are unavailable. The local preview is available without enabling the module.
+## Manage tab
 
-The **Manage** tab can reload One UI Home and Samsung Capture separately with root access. Home opens immediately. Samsung Capture starts on the next screenshot or recording. A current recording or screen share blocks its reload.
+- **Reload components** — With root access, you can reload One UI Home and Samsung Capture separately. Home opens immediately. Samsung Capture starts on the next screenshot or recording. You cannot reload Samsung Capture while recording or sharing your screen.
+- **Material You** — Turn this on to match the colors in Galaxy Glass Tools to your wallpaper using Material 3 Dynamic Color. The app uses the default blue theme when the switch is off or Dynamic Color is unavailable.
+- **Open-source licenses** — Search the [app license](LICENSE) and [open-source library licenses](THIRD_PARTY_NOTICES.md) on one screen. Open any license to read or copy the full text.
+- **Reset crash protection** — Manually clear blocks for all target apps. Reopen the affected apps or reload their processes to apply the reset.
 
-Built-in crash protection pauses hooks automatically if repeated startup crashes occur. Background ANRs are excluded from triggering it, protection resets automatically on version changes, and you can manually clear blocks for all hosts anytime via **Reset crash protection** in the **Manage** tab.
+## Crash protection and performance
+
+CrashGuard automatically pauses hooks in a process that repeatedly crashes just after startup. Background ANRs do not count as startup crashes. Protection resets automatically when the module or the target app changes version.
+
+The module uses DexKit to dynamically locate hook targets for features such as Quick Panel tiles (QuickTiles). It caches results for each feature in memory and on disk to avoid repeated scans.
+
+Release builds use R8 to shrink DEX code, reducing DEX memory use in each process within the Vector scope. To keep the APK small, these builds remove unused resources and unnecessary metadata and package native libraries only for `arm64-v8a`.
