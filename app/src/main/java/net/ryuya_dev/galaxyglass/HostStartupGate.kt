@@ -25,7 +25,7 @@ internal object HostStartupGate {
         val lifecycle =
             object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, state: Bundle?) {
-                    if (activity.javaClass.name == "com.sec.android.app.launcher.Launcher")
+                    if (GlassHost.isHomeActivity(activity.javaClass.name))
                         home = WeakReference(activity)
                 }
 

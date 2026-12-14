@@ -47,6 +47,53 @@ import kotlin.math.roundToInt
 internal fun dockTrailingMargin(hostSize: Int, trailingPadding: Int, outputEnd: Int): Int =
     hostSize - trailingPadding - outputEnd
 
+/** 初回描画に成功するまでの連続失敗と、ホーム表示中の再試行を管理する。 */
+internal class GlassDockStreamRetryState {
+    var failures = 0
+        private set
+    var failed = false
+        private set
+    var retryScheduled = false
+        private set
+
+    // 再試行を待つ間は壁紙の定期撮影に切り替えない。
+    val supported: Boolean get() = !failed || retryScheduled
+
+    fun recordFailure(hostVisible: Boolean): Long? {
+        failures++
+        failed = true
+        retryScheduled = hostVisible && failures < MAX_FAILURES
+        return if (retryScheduled) 1_000L shl (failures - 1) else null
+    }
+
+    fun onRetryTimer(hostVisible: Boolean): Boolean {
+        if (!retryScheduled) return false
+        retryScheduled = false
+        return retryIfTransientFailure(hostVisible)
+    }
+
+    fun retryIfTransientFailure(hostVisible: Boolean): Boolean {
+        if (!failed || failures >= MAX_FAILURES || !hostVisible) return false
+        retryScheduled = false
+        failed = false
+        return true
+    }
+
+    fun cancelRetry() {
+        retryScheduled = false
+    }
+
+    fun markReady() {
+        failures = 0
+        failed = false
+        retryScheduled = false
+    }
+
+    companion object {
+        const val MAX_FAILURES = 5
+    }
+}
+
 /** ホームの表示中、壁紙のミラーだけをドック用の描画面に合成する。 */
 @RequiresApi(33)
 internal class GlassDockStream(
@@ -81,15 +128,21 @@ internal class GlassDockStream(
     // ホットリロードで GlassHost のコールバックが解除された後もリソースを受け取る。
     private val resourceDelivery = Handler(main.looper)
     private var session: Session? = null
-    private var failed = false
-    // 初回描画前の連続失敗数。一時的な失敗なら次回のホーム表示時に再試行する。
-    private var failures = 0
+    private val retryState = GlassDockStreamRetryState()
+    private val retryCallback = Runnable {
+        if (retryState.onRetryTimer(visibleHost() != null)) {
+            changed()
+            requestUpdate()
+        } else if (retryState.failed) {
+            changed()
+        }
+    }
     private var pending: Update? = null
     private var checkingKeyguard = false
     private var keyguardGeneration = 0L
     private val windowReleases = mutableListOf<Runnable>()
 
-    val supported: Boolean get() = !failed
+    val supported: Boolean get() = retryState.supported
     val ownsPlate: Boolean get() = session != null
     val transitionActive: Boolean get() = wallpaperScale != 1f || SystemClock.uptimeMillis() < trackUntil
 
@@ -100,7 +153,7 @@ internal class GlassDockStream(
     }
 
     private fun requestUpdate() {
-        if (failed || visibleHost() == null) return
+        if (retryState.failed || visibleHost() == null) return
         pending = latest
         checkKeyguard()
     }
@@ -110,6 +163,7 @@ internal class GlassDockStream(
     }
 
     fun stopTransition() {
+        cancelRetry()
         stopTracking()
         session?.setMirrorVisible(false)
     }
@@ -121,13 +175,23 @@ internal class GlassDockStream(
         trackUntil = 0L
     }
 
+    private fun cancelRetry() {
+        main.removeCallbacks(retryCallback)
+        retryState.cancelRetry()
+    }
+
+    fun retryIfTransientFailure(): Boolean {
+        if (!retryState.retryIfTransientFailure(visibleHost() != null)) return false
+        main.removeCallbacks(retryCallback)
+        changed()
+        requestUpdate()
+        return true
+    }
+
     fun followTransition() {
         if (visibleHost() == null) return
-        if (failed && failures < MAX_FAILURES) {
-            failed = false
-            changed()
-        }
         trackUntil = SystemClock.uptimeMillis() + TRANSITION_MS
+        if (retryIfTransientFailure()) return
         // 既存の出力はすぐに再開し、新規作成と画面寸法の更新はロック確認後に行う。
         align()
         requestUpdate()
@@ -266,6 +330,11 @@ internal class GlassDockStream(
     }
 
     fun close() {
+        cancelRetry()
+        closeSession()
+    }
+
+    private fun closeSession() {
         keyguardGeneration++
         pending = null
         stopTracking()
@@ -307,10 +376,18 @@ internal class GlassDockStream(
 
     private fun fail(active: Session, error: Exception) {
         if (session !== active) return
-        failed = true
-        failures++
-        HookEntry.log("GLASS_DOCK_STREAM_UNAVAILABLE ${error.javaClass.simpleName} ${error.message} failures=$failures")
-        close()
+        cancelRetry()
+        // 解放時の変更通知でも再試行待ちを判別できるよう、先に状態を更新する。
+        val delay = retryState.recordFailure(visibleHost() != null)
+        HookEntry.log(
+            "GLASS_DOCK_STREAM_UNAVAILABLE ${error.javaClass.simpleName} ${error.message} failures=${retryState.failures}"
+        )
+        closeSession()
+        if (delay == null || !retryState.retryScheduled) return
+        if (visibleHost() == null || !main.postDelayed(retryCallback, delay)) {
+            retryState.cancelRetry()
+            changed()
+        }
     }
 
     private inner class Session(
@@ -422,11 +499,18 @@ internal class GlassDockStream(
             if (requestDraw) requestStyle()
         }
 
-        fun setMirrorVisible(visible: Boolean) {
-            if (!ready && virtualDisplay != null) {
-                if (!visible) main.removeCallbacks(startTimeout)
-                else if (!main.hasCallbacks(startTimeout)) main.postDelayed(startTimeout, SOURCE_TIMEOUT_MS)
+        private fun updateStartTimeout(visible: Boolean, restart: Boolean = false) {
+            // 描画面の生成待ちには期限を設けるが、共有スレッドでのミラー取得待ちは除外する。
+            if (!visible || (mirror == null && mirrorPending)) {
+                main.removeCallbacks(startTimeout)
+                return
             }
+            if (ready || virtualDisplay == null) return
+            if (restart) main.removeCallbacks(startTimeout)
+            if (!main.hasCallbacks(startTimeout)) main.postDelayed(startTimeout, SOURCE_TIMEOUT_MS)
+        }
+
+        fun setMirrorVisible(visible: Boolean) {
             try {
                 if (mirror?.isValid == false) detachMirror()
                 if (visible && (refreshMirror || (mirror == null && !mirrorPending))) {
@@ -435,6 +519,7 @@ internal class GlassDockStream(
                         requestMirror(target, target.width, target.height)
                     }
                 }
+                updateStartTimeout(visible)
                 val layer = mirror ?: return
                 if (mirrorVisible == visible) return
                 // 仮想ディスプレイの出力を切り離すと、復帰しても壁紙の供給が止まる端末がある。
@@ -531,6 +616,7 @@ internal class GlassDockStream(
                         mirrorGeneration++
                         mirrorPending = false
                         runCatching { detachMirror() }
+                        if (!closed) updateStartTimeout(visibleOutputHost() != null)
                     }
                 })
             }
@@ -577,9 +663,14 @@ internal class GlassDockStream(
                 }
                 val layer = result.getOrNull()
                 if (!resourceDelivery.post {
-                        if (generation == mirrorGeneration) mirrorPending = false
-                        if (closed || generation != mirrorGeneration || !target.holder.surface.isValid) {
+                        if (closed || generation != mirrorGeneration) {
                             layer?.release()
+                            return@post
+                        }
+                        mirrorPending = false
+                        if (!target.holder.surface.isValid) {
+                            layer?.release()
+                            updateStartTimeout(visibleOutputHost() != null)
                             return@post
                         }
                         try {
@@ -620,6 +711,8 @@ internal class GlassDockStream(
                     Surface.CHANGE_FRAME_RATE_ALWAYS)
                 it.apply()
             }
+            // 接続前の経過時間にかかわらず、最初のフレームを待つ時間を確保する。
+            updateStartTimeout(mirrorVisible, restart = true)
             if (mirrorVisible) refractionFade?.resume()
             HookEntry.log("GLASS_DOCK_STREAM_MIRRORED ${width}x$height at ${virtualDisplay?.display?.refreshRate} Hz")
         }
@@ -649,7 +742,8 @@ internal class GlassDockStream(
                     main.post {
                         if (!closed) {
                             ready = true
-                            failures = 0
+                            main.removeCallbacks(retryCallback)
+                            retryState.markReady()
                             main.removeCallbacks(startTimeout)
                             refractionFade = ValueAnimator.ofFloat(0f, 1f).apply {
                                 duration = 100L
@@ -726,7 +820,6 @@ internal class GlassDockStream(
         const val TRANSITION_MS = 400L
         const val WINDOW_RELEASE_DELAY_MS = 350L
         const val OUTPUT_DETACH_TIMEOUT_MS = 250L
-        const val SOURCE_TIMEOUT_MS = 2_500L
-        const val MAX_FAILURES = 5
+        const val SOURCE_TIMEOUT_MS = 4_000L
     }
 }

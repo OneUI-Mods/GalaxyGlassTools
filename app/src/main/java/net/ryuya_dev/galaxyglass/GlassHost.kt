@@ -255,16 +255,16 @@ internal class GlassHost(
         homeActivity.get()?.let { homes[it] = true }
         val lifecycle = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, state: Bundle?) {
-                if (activity.javaClass.name in HOME_ACTIVITY_NAMES) homes[activity] = false
+                if (isHomeActivity(activity.javaClass.name)) homes[activity] = false
             }
             override fun onActivityStarted(activity: Activity) {
-                if (activity.javaClass.name !in HOME_ACTIVITY_NAMES) return
+                if (!isHomeActivity(activity.javaClass.name)) return
                 homes[activity] = true
                 homeActivity = WeakReference(activity)
                 dock?.followDockTransition()
             }
             override fun onActivityResumed(activity: Activity) {
-                if (activity.javaClass.name !in HOME_ACTIVITY_NAMES) return
+                if (!isHomeActivity(activity.javaClass.name)) return
                 homes[activity] = true
                 homeActivity = WeakReference(activity)
                 dock?.find(activity.window.decorView)
@@ -563,10 +563,12 @@ internal class GlassHost(
 
     private fun isNight(): Boolean = nightMode
 
-    private companion object {
-        val HOME_ACTIVITY_NAMES = setOf(
+    companion object {
+        private val HOME_ACTIVITY_NAMES = setOf(
             "com.sec.android.app.launcher.Launcher",
             "com.sec.android.app.launcher.activities.LauncherActivity",
         )
+
+        internal fun isHomeActivity(name: String): Boolean = name in HOME_ACTIVITY_NAMES
     }
 }

@@ -137,6 +137,8 @@ internal class CompactGlassDock(
         }
 
         fun refresh() {
+            // 寸法が変わると update 内でも背景を更新するため、先に再試行を許可する。
+            plate?.retryIfTransientFailure()
             update()
             if (host.get()?.windowVisibility != View.VISIBLE) return
             plate?.updateBackdrop()
@@ -326,6 +328,8 @@ internal class CompactGlassDock(
             invalidateSelf()
         }
 
+        fun retryIfTransientFailure() = stream?.retryIfTransientFailure()
+
         fun updateBackdrop() {
             stream?.update(rect, corner, strength, dark())
             if (stream?.supported != true) wallpaper?.update(rect)
@@ -351,6 +355,7 @@ internal class CompactGlassDock(
         fun wallpaperMoved(wallpaperChanged: Boolean = false) {
             if (wallpaperChanged) {
                 stream?.refreshWallpaper()
+                stream?.retryIfTransientFailure()
                 updateBackdrop()
             }
             if (stream?.supported != true) wallpaper?.dirty(wallpaperChanged)
