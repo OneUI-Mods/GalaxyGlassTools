@@ -62,8 +62,7 @@ internal class GlassFolderIcons(
         val folderView = type("FolderIconViewImpl").asSubclass(View::class.java)
         val iconView = type("IconViewImpl")
         val getAncestor = iconView.getMethod("getAncestorTypeForAnim")
-        val getPreviewDrawer = iconView.getMethod("getFolderPreviewDrawer")
-        val getMask = getPreviewDrawer.returnType.getMethod("getBgMask", Context::class.java)
+        val readMask = resolveMaskReader(iconView, supplier)
         val getStockComposite = supplier.getMethod("getIconWithBg")
         val previewFactory = folderView.getMethod("getCreateIconBitmap")
         val invokeFactory = previewFactory.returnType.methods.single {
@@ -136,7 +135,7 @@ internal class GlassFolderIcons(
                         if (scene != null && result === scene.original) {
                             val contour = contours.getOrPut(view.resources.configuration.densityDpi) {
                                 runCatching {
-                                    (getMask.invoke(getPreviewDrawer.invoke(view), view.context) as? Bitmap)?.let(::readContour)
+                                    readMask(view, view.context)?.let(::readContour)
                                 }.getOrNull() ?: defaultContour()
                             }
                             scene.plate ?: Plate(view, scene, source, contour) { onlyIcons.invoke(it) == true || locked.invoke(it) == true }
@@ -351,8 +350,27 @@ internal class GlassFolderIcons(
         }
     }
 
-    private companion object {
-        const val DIY_CELL_LAYOUT = "com.honeyspace.ui.honeypots.freegrid.presentation.FreeGridCellLayout"
-        const val PREVIEW_SCALE = 0.93f
+    companion object {
+        internal fun resolveMaskReader(
+            iconView: Class<*>,
+            supplier: Class<*>,
+            contextType: Class<*> = Context::class.java,
+        ): (Any, Any?) -> Bitmap? {
+            try {
+                val drawer = iconView.getMethod("getFolderPreviewDrawer")
+                val mask = drawer.returnType.getMethod("getBgMask", contextType)
+                return { view, context -> drawer.invoke(view)?.let { mask.invoke(it, context) as? Bitmap } }
+            } catch (_: NoSuchMethodException) {
+                // One UI 8 ではフォルダの供給元がマスクを共有する。
+            }
+            val companion = runCatching { supplier.getField("Companion").get(null) }.getOrNull()
+                ?: return { _, _ -> null }
+            val mask = runCatching { companion.javaClass.getMethod("getBgMask", contextType) }
+                .getOrNull()?.takeIf { it.returnType == Bitmap::class.java } ?: return { _, _ -> null }
+            return { _, context -> mask.invoke(companion, context) as? Bitmap }
+        }
+
+        private const val DIY_CELL_LAYOUT = "com.honeyspace.ui.honeypots.freegrid.presentation.FreeGridCellLayout"
+        private const val PREVIEW_SCALE = 0.93f
     }
 }

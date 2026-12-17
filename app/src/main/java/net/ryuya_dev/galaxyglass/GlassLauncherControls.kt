@@ -378,15 +378,16 @@ internal class GlassLauncherControls(
     }
 
     private fun hookLargeFolder(loader: ClassLoader) {
-        val folder = DexSymbols.findClass(
-            "com.honeyspace.ui.honeypots.folder.presentation.large.LargeFolderContainer", false, loader,
-        ).asSubclass(View::class.java)
-        val controller = folder.getMethod("getBackgroundController")
-        val backgrounds = controller.returnType.getMethod("getAllowBackgroundView")
+        val root = "com.honeyspace.ui.honeypots.folder.presentation"
+        val folder = try {
+            DexSymbols.findClass("$root.large.LargeFolderContainer", false, loader)
+        } catch (_: ClassNotFoundException) {
+            DexSymbols.findClass("$root.LargeFolderContainer", false, loader)
+        }.asSubclass(View::class.java)
+        val readBackgrounds = resolveLargeFolderBackgroundReader(folder)
         val find: (View) -> Unit = { view ->
             if (folder.isInstance(view)) safely {
-                val owner = controller.invoke(view) ?: return@safely
-                val layers = backgrounds.invoke(owner) as? List<*> ?: return@safely
+                val layers = readBackgrounds(view) ?: return@safely
                 (layers.firstOrNull() as? View)?.let { watch(it, Role.LARGE_FOLDER) }
             }
         }
@@ -986,6 +987,18 @@ internal class GlassLauncherControls(
     }
 
     companion object {
+        internal fun resolveLargeFolderBackgroundReader(folder: Class<*>): (Any) -> List<*>? {
+            try {
+                val controller = folder.getMethod("getBackgroundController")
+                val backgrounds = controller.returnType.getMethod("getAllowBackgroundView")
+                return { view -> controller.invoke(view)?.let { backgrounds.invoke(it) as? List<*> } }
+            } catch (_: NoSuchMethodException) {
+                // One UI 8 ではコンテナ自身が背景ビューの一覧を返す。
+                val backgrounds = folder.getMethod("getAllowBackgroundView")
+                return { view -> backgrounds.invoke(view) as? List<*> }
+            }
+        }
+
         /** 第1引数のモデル名に依存せず、残りの引数が一致する唯一のインスタンスメソッドを選ぶ。 */
         internal fun findLargeFolderSetupMethod(folder: Class<*>, observer: Class<*>, style: Class<*>): Method? =
             folder.declaredMethods.singleOrNull { method ->

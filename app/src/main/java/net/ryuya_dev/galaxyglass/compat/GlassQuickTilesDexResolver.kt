@@ -87,15 +87,17 @@ internal object GlassQuickTilesDexResolver {
         result["controlBar"] = findInvokeLambda(bridge, "${TILES}QuickControlBarKt", 3)
         result["dndActions"] = findInvokeLambda(bridge, "${DETAILS}DndDetailPageKt", 3)
 
-        // OneUI90EmptyMediaPlayerKt は SpannableGridTileScope を保持する 3 引数ラムダで一意に絞る
-        result["emptyMedia"] = bridge.findClass {
+        // One UI 9 のクラスを優先し、One UI 8 でも同じフィールドと引数の条件で絞り込む。
+        fun emptyMediaLambda(owner: String) = bridge.findClass {
             searchPackages("com.android.systemui.samsung.quicksetting.ui.tiles")
             matcher {
-                className("${TILES}OneUI90EmptyMediaPlayerKt\$", StringMatchType.StartsWith)
+                className("${TILES}${owner}\$", StringMatchType.StartsWith)
                 fields { add { type = "com.android.systemui.samsung.quicksetting.ui.base.spannablegrid.SpannableGridTileScope" } }
                 methods { add { name = "invoke"; paramCount = 3 } }
             }
         }.singleOrNull()?.name
+
+        result["emptyMedia"] = emptyMediaLambda("OneUI90EmptyMediaPlayerKt") ?: emptyMediaLambda("EmptyMediaPlayerKt")
 
         // SecQuickSettingHeaderKt の 3 引数ラムダのうち 1 フィールド保持のツールチップ本体を特定する
         result["headerTooltip"] = bridge.findClass {

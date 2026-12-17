@@ -288,6 +288,7 @@ internal class GlassQuickTiles(
                     it.parameterTypes[0] == modifier && it.parameterTypes[5] == rounded
             }
         }.getOrNull()
+        val boxMode = if (box != null) PlateMode.BOX else PlateMode.CLIPPED_FILL
         val animatedVisibility = type("androidx.compose.animation.AnimatedVisibilityKt").declaredMethods.single {
             it.name == "AnimatedVisibility" && it.parameterCount == 9 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType
                 && it.parameterTypes[1] == modifier
@@ -410,10 +411,11 @@ internal class GlassQuickTiles(
             // 合成ラムダクラス（$$ExternalSyntheticLambda*）はハードコード番号へ無条件フォールバックせず、
             // DexKit で構造解決できた場合のみ登録する。マングル済みメソッドは接頭辞＋契約検証（single）で解決する。
             val renderers = listOfNotNull(
-                Renderer(Surface.CARD, tiles + "IconTextTileBackgroundKt", "IconTextTileBackground", PlateMode.BOX, 4),
+                Renderer(Surface.CARD, tiles + "IconTextTileBackgroundKt", "IconTextTileBackground",
+                    boxMode, if (box != null) 4 else 3),
                 Renderer(Surface.GRID, tiles + "QuickTileBoxKt", "QuickTileBox", PlateMode.CLIP, 5),
                 Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", dex?.sliderMethodName ?: "IconProgressBarWithTile-", PlateMode.CLIP),
-                dex?.simBarClass?.let { Renderer(Surface.SIM_BAR, it, "invoke", PlateMode.BOX, 3) },
+                dex?.simBarClass?.let { Renderer(Surface.SIM_BAR, it, "invoke", boxMode, 3) },
                 Renderer(Surface.SIM_POPUP, "base.packages.SystemUI.samsung.compose_qs.src." + tiles +
                     "MultiSIMPreferredPopupKt", "MultiSIMPreferredPopup", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.DETAIL_PANEL, details + "PopupDetailSceneKt", dex?.detailBgMethodName ?: "DetailBG-", PlateMode.FILL),
@@ -423,8 +425,8 @@ internal class GlassQuickTiles(
                 dex?.securityFooterClass?.let { Renderer(Surface.SECURITY_FOOTER, it, "invoke", PlateMode.ROW, 3) },
                 Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", dex?.oneUi90MediaMethodName ?: "OneUI90MediaPlayerPage-", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", dex?.mediaMethodName ?: "MediaPlayerPage-", PlateMode.CLIPPED_FILL),
-                dex?.emptyMediaClass?.let { Renderer(Surface.EMPTY_MEDIA, it, "invoke", PlateMode.BOX, 3) },
-                dex?.controlBarClass?.let { Renderer(Surface.CONTROL_BAR, it, "invoke", PlateMode.BOX, 3) },
+                dex?.emptyMediaClass?.let { Renderer(Surface.EMPTY_MEDIA, it, "invoke", boxMode, 3) },
+                dex?.controlBarClass?.let { Renderer(Surface.CONTROL_BAR, it, "invoke", boxMode, 3) },
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingGroupKt", "PanelSettingGroup", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingViewTypeSelectorKt", "PanelSettingViewTypeSelector", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SUBMENU, settings + "SubMenuContainerKt", "SubMenuContainer", PlateMode.SUBMENU),
@@ -441,7 +443,6 @@ internal class GlassQuickTiles(
             )
             var installedRenderers = 0
             for (renderer in renderers) runCatching {
-                if (renderer.mode == PlateMode.BOX && box == null) return@runCatching
                 if (renderer.surface == Surface.HEADER_TOOLTIP) {
                     // PlainTooltip は Material3 Surface のコンテンツラムダへ背景描画を委譲する。
                     val surface = type("androidx.compose.material3.SurfaceKt")

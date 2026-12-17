@@ -5,6 +5,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -43,14 +44,26 @@ internal class GlassFolderBackdrop(
         var openFraction = if (opening) 0f else 1f
     }
 
-    private fun folderType(name: String) =
-        DexSymbols.findClass("com.honeyspace.ui.honeypots.folder.presentation.open.$name", false, loader)
+    private fun folderType(vararg names: String): Class<*> {
+        val root = "com.honeyspace.ui.honeypots.folder.presentation"
+        var lastError: ClassNotFoundException? = null
+        for (name in names) {
+            for (candidate in listOf("$root.open.$name", "$root.$name")) {
+                try {
+                    return DexSymbols.findClass(candidate, false, loader)
+                } catch (error: ClassNotFoundException) {
+                    lastError = error
+                }
+            }
+        }
+        throw requireNotNull(lastError)
+    }
 
     private val popup = folderType("OpenPopupFolderContainer")
     private val full = folderType("OpenFullFolderContainer")
     private val stroke = folderType("StrokeBackground")
-    private val blur = folderType("BlurBackground")
-    private val popupRadius = stroke.getDeclaredMethod("getRadius")
+    private val blur = folderType("BlurBackground", "OpenFolderBlurBackground")
+    private val popupRadius = runCatching { stroke.getDeclaredMethod("getRadius") }.getOrNull()
     private val fullTray = full.getMethod("getOpenFolderFRView")
     private val blurInfo = View::class.java.getDeclaredField("mBlurInfo").apply { isAccessible = true }
     private val getMode = blurInfo.type.getMethod("getBlurMode")
@@ -260,13 +273,39 @@ internal class GlassFolderBackdrop(
         val parent = view.parent as? ViewGroup ?: return
         if (!popup.isInstance(parent) || level() <= 0) return
         val plate = surfaces[view] ?: return
-        plate.corner = popupRadius.invoke(view) as Float
+        plate.corner = resolvePopupCorner(view)
         plate.blurView = WeakReference(child(parent, blur))
         if (view.background !== plate) {
             plate.original = view.background
             view.background = plate
             plate.drawable?.callback = plate
         }
+    }
+
+    private fun resolvePopupCorner(view: View): Float {
+        val radius = runCatching { popupRadius?.invoke(view) as? Float }.getOrNull()
+        if (radius != null && radius.isFinite() && radius > 0f) return radius
+        val outlineRadius = outlineCorner(view, Outline())
+        return if (outlineRadius > 0f) outlineRadius else folderCorner(view)
+    }
+
+    private fun outlineCorner(view: View, outline: Outline): Float {
+        if (view.width <= 0 || view.height <= 0) return 0f
+        val provider = view.outlineProvider ?: return 0f
+        return try {
+            outline.setEmpty()
+            provider.getOutline(view, outline)
+            val radius = outline.radius
+            if (radius.isFinite() && radius > 0f) radius else 0f
+        } catch (_: Exception) {
+            0f
+        }
+    }
+
+    private fun folderCorner(view: View): Float {
+        val resources = view.resources
+        val radiusId = resources.getIdentifier("folder_bg_radius", "dimen", view.context.packageName)
+        return if (radiusId != 0) resources.getDimension(radiusId) else 24f * resources.displayMetrics.density
     }
 
     private fun watchFullFolder(view: View) {
@@ -305,9 +344,7 @@ internal class GlassFolderBackdrop(
         val tray = fullTray.invoke(folder) as? View ?: return
         val stock = tray.background
         if (stock is Plate) return
-        val radiusId = tray.resources.getIdentifier("folder_bg_radius", "dimen", tray.context.packageName)
-        val radius = if (radiusId != 0) tray.resources.getDimension(radiusId) else 24f * tray.resources.displayMetrics.density
-        val plate = Plate(tray, stock, radius, Role.FULL)
+        val plate = Plate(tray, stock, folderCorner(tray), Role.FULL)
         surfaces[tray] = plate
         tray.background = plate
         stock?.callback = plate
@@ -349,6 +386,7 @@ internal class GlassFolderBackdrop(
         private var crop = WeakReference<Bitmap>(null)
         private val cropBounds = Rect()
         private val radii = FloatArray(8)
+        private val popupOutline = if (role == Role.POPUP && popupRadius == null) Outline() else null
         private var drawFailed = false
         var blurView = WeakReference<View>(null)
 
@@ -382,6 +420,11 @@ internal class GlassFolderBackdrop(
         }
 
         private fun drawGlass(canvas: Canvas, view: View, strength: Int) {
+            // One UI 8 では初回レイアウト後に確定する角丸を描画時にも反映する。
+            if (popupOutline != null) {
+                val latest = outlineCorner(view, popupOutline)
+                if (latest > 0f) corner = latest
+            }
             val rect = bounds
             val left = rect.left.toFloat()
             val top = rect.top.toFloat()
