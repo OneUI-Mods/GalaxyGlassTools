@@ -135,13 +135,14 @@ object DexSymbols {
                 val info = context.packageManager.getApplicationInfo(pkg, 0)
                 val version = context.packageManager.getPackageInfo(pkg, 0).longVersionCode
                 val paths = listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()
-                val stockPath = when (pkg) {
-                    GlassTargets.LAUNCHER -> "/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk"
-                    GlassTargets.SYSTEM_UI -> "/system_ext/priv-app/SystemUI/SystemUI.apk"
-                    else -> null
+                val stock = version in versions && when (pkg) {
+                    GlassTargets.LAUNCHER -> GlassTargets.supportsFullHomeGlass() &&
+                        paths == listOf("/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk")
+                    GlassTargets.SYSTEM_UI -> GlassTargets.supportsSystemGlass() &&
+                        (paths == listOf("/system_ext/priv-app/SystemUI/SystemUI.apk") ||
+                            paths == listOf("/system/priv-app/SystemUI/SystemUI.apk"))
+                    else -> false
                 }
-                val stock = version in versions && GlassTargets.supportsSystemGlass() &&
-                    stockPath != null && paths == listOf(stockPath)
                 if (stock) reviewedStock += paths
                 if (pkg == context.packageName) reviewedHost = stock
                 val bindings =
@@ -232,6 +233,19 @@ object DexSymbols {
         return found
     }
 
+    private val packageSegment = Regex("[a-z][a-z0-9_]+")
+    private val numberedClass = Regex("[a-zA-Z]\\d+")
+
+    /** 難読化名や匿名・合成クラスは、同名の別クラスと衝突し得るため除外する。 */
+    internal fun isStableClassName(name: String): Boolean {
+        val parts = name.split('.')
+        if (parts.size < 3 || parts.dropLast(1).any { !packageSegment.matches(it) }) return false
+        return parts.last().split('$').all { part ->
+            part.length >= 4 && part.first().isLetter() && part.any { it in 'a'..'z' } &&
+                !numberedClass.matches(part) && "ExternalSynthetic" !in part
+        }
+    }
+
     fun findClass(name: String?, initialize: Boolean, loader: ClassLoader?): Class<*> {
         if (name == null) throw NullPointerException("name")
         if (name.startsWith("[")) {
@@ -257,9 +271,14 @@ object DexSymbols {
         if (source != null) {
             val key = "C:$name"
             if (source.bindings.containsKey(key)) {
-                val actual =
-                    source.bindings[key]
-                        ?: throw ClassNotFoundException("Unproven updated class: $name")
+                val actual = source.bindings[key]
+                if (actual == null) {
+                    // 検索完了後に限り、安定した元の名前で取得し、各機能の契約検証に委ねる。
+                    if (prepared && existing != null && isStableClassName(name)) {
+                        return if (initialize) Class.forName(name, true, loader) else existing
+                    }
+                    throw ClassNotFoundException("Unproven updated class: $name")
+                }
                 val resolved = Class.forName(actual, false, loader)
                 // A renamed plugin class can collide with a parent-loader class from another APK.
                 // Identity mappings retain Java's normal delegation for shared dependencies.

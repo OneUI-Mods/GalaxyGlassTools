@@ -282,10 +282,12 @@ internal class GlassQuickTiles(
             modifier, Long::class.javaPrimitiveType, shape)
         val fillWidth = type("androidx.compose.foundation.layout.SizeKt").getDeclaredMethod("fillMaxWidth\$default",
             modifier, Float::class.javaPrimitiveType, Int::class.javaPrimitiveType, Any::class.java)
-        val box = type("com.android.systemui.samsung.quicksetting.ui.common.uielement.BoxWithOutlineKt").declaredMethods.single {
-            it.name == "BoxWithOutline-8QY48No" && it.parameterCount == 10 && it.parameterTypes[0] == modifier &&
-                it.parameterTypes[5] == rounded
-        }
+        val box = runCatching {
+            type("com.android.systemui.samsung.quicksetting.ui.common.uielement.BoxWithOutlineKt").declaredMethods.single {
+                it.name.startsWith("BoxWithOutline-") && it.parameterCount == 10 &&
+                    it.parameterTypes[0] == modifier && it.parameterTypes[5] == rounded
+            }
+        }.getOrNull()
         val animatedVisibility = type("androidx.compose.animation.AnimatedVisibilityKt").declaredMethods.single {
             it.name == "AnimatedVisibility" && it.parameterCount == 9 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType
                 && it.parameterTypes[1] == modifier
@@ -338,17 +340,19 @@ internal class GlassQuickTiles(
                     else -> result
                 }
             }
-            handles += ModernHook.aroundMethod(box) { chain ->
-                val pass = active.get() ?: return@aroundMethod chain.proceed()
-                if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
-                pass.boxShape = chain.args[5]
-                try {
-                    chain.proceed()
-                } finally {
-                    pass.boxShape = null
+            if (box != null) {
+                handles += ModernHook.aroundMethod(box) { chain ->
+                    val pass = active.get() ?: return@aroundMethod chain.proceed()
+                    if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
+                    pass.boxShape = chain.args[5]
+                    try {
+                        chain.proceed()
+                    } finally {
+                        pass.boxShape = null
+                    }
                 }
+                ModernHook.deoptimize(box)
             }
-            ModernHook.deoptimize(box)
             handles += ModernHook.aroundMethod(fill) { chain ->
                 val pass = active.get() ?: return@aroundMethod chain.proceed()
                 if (pass.bound) return@aroundMethod chain.proceed()
@@ -435,7 +439,9 @@ internal class GlassQuickTiles(
                     "com.android.systemui.volume.panel.component.popup.ui.composable.VolumePanelPopup",
                     "PopupComposable", PlateMode.ROW, 4, row = 2),
             )
+            var installedRenderers = 0
             for (renderer in renderers) runCatching {
+                if (renderer.mode == PlateMode.BOX && box == null) return@runCatching
                 if (renderer.surface == Surface.HEADER_TOOLTIP) {
                     // PlainTooltip は Material3 Surface のコンテンツラムダへ背景描画を委譲する。
                     val surface = type("androidx.compose.material3.SurfaceKt")
@@ -468,12 +474,15 @@ internal class GlassQuickTiles(
                         if (previous == null) active.remove() else active.set(previous)
                     }
                 }
+                installedRenderers++
                 report(renderer.surface, GlassSurfaceStage.FOUND)
                 if (isPrivacyPanel != null) report(Surface.PRIVACY_PANEL, GlassSurfaceStage.FOUND)
                 HookEntry.log("GLASS_QUICK_PLATE_READY ${renderer.surface.name.lowercase()} ${method.name}")
             }.onFailure {
                 HookEntry.log("GLASS_QUICK_PLATE_UNAVAILABLE ${renderer.owner} ${it.javaClass.simpleName}")
             }
+            // 対応する描画先がない場合は、下の例外処理で汎用 Compose フックもすべて解除する。
+            check(installedRenderers > 0) { "No Quick Panel Compose plates resolved" }
         } catch (error: Throwable) {
             handles.asReversed().forEach(ModernHook.Handle::unhook)
             throw error

@@ -17,6 +17,7 @@ import android.util.Log
 import net.ryuya_dev.galaxyglass.GlassTargets.CAPTURE
 import net.ryuya_dev.galaxyglass.GlassTargets.CAPTURE_SETTING
 import net.ryuya_dev.galaxyglass.GlassTargets.HOSTS
+import net.ryuya_dev.galaxyglass.GlassTargets.HostStartMode
 import net.ryuya_dev.galaxyglass.GlassTargets.LAUNCHER
 import net.ryuya_dev.galaxyglass.GlassTargets.SYSTEM_UI
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
@@ -59,7 +60,6 @@ class HookEntry : XposedModule() {
             return
         }
         if (Process.myUid() / 100000 != 0) return detachUnused()
-        val reviewed = GlassTargets.supportsSystemGlass()
         val supported = when (target) {
             CAPTURE -> GlassTargets.supportsCaptureGlass()
             LAUNCHER -> GlassTargets.canCheckHomeGlass()
@@ -70,15 +70,15 @@ class HookEntry : XposedModule() {
         val capture = target == CAPTURE && (process == CAPTURE || process.startsWith("$CAPTURE:"))
         val homeEdge = target == LAUNCHER && process == "$LAUNCHER:cocktailsettings"
         if (!helper && !capture && !homeEdge && process != target) return detachUnused()
-        if (!reviewed && homeEdge) return detachUnused()
+        if (homeEdge && !GlassTargets.supportsFullHomeGlass()) return detachUnused()
+        val startMode = GlassTargets.resolveHostStartMode(target)
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
         ModernHook.aroundMethod(attach) { chain ->
             val result = chain.proceed()
             val app = chain.thisObject as Application
             if (app.packageName == target) HostStartupGate.whenUnlocked(app) { activity ->
                 runCatching {
-                    val homeDockAndMenu = target == LAUNCHER && Build.VERSION.SDK_INT in 35..36
-                    if (!capture && !homeEdge && !homeDockAndMenu) DexSymbols.configure(app)
+                    if (!capture && !homeEdge && startMode != HostStartMode.DOCK_ONLY) DexSymbols.configure(app)
                     val guard = when {
                         helper -> CrashGuard.enterSystemUiAppearanceHelper(app, process)
                         homeEdge -> CrashGuard.enterApplicationGlass(app, process)
@@ -116,11 +116,12 @@ class HookEntry : XposedModule() {
                                         else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
                                 }
                             }
-                            when {
-                                homeEdge -> attach()
-                                reviewed -> DexSymbols.whenPrepared(app) { attach() }
-                                homeDockAndMenu -> attachDock()
-                                else -> DexSymbols.whenDiscovered(app) {
+                            when (startMode) {
+                                HostStartMode.DOCK_ONLY -> attachDock()
+                                HostStartMode.REVIEWED_PREPARED -> {
+                                    if (homeEdge) attach() else DexSymbols.whenPrepared(app) { attach() }
+                                }
+                                HostStartMode.DISCOVERED_OR_DOCK -> DexSymbols.whenDiscovered(app) {
                                     if (DexSymbols.provenTarget(param.classLoader)) attach() else attachDock()
                                 }
                             }
@@ -230,6 +231,7 @@ class HookEntry : XposedModule() {
         val captureTarget = app.packageName == CAPTURE && (param.processName == CAPTURE ||
             param.processName.startsWith("$CAPTURE:"))
         check(captureTarget || isAppearanceHost(param.processName, app.packageName))
+        val homeDockAndMenu = app.packageName == LAUNCHER && !GlassTargets.supportsFullHomeGlass()
         onModuleLoaded(param)
         reconnectState = state
         check(MainThreadReload.run(main) {
@@ -243,7 +245,7 @@ class HookEntry : XposedModule() {
                     installCapture(app, loader, state.getOrNull(2))
                 } else {
                     val appearanceState = state.getOrNull(2) as? Array<*>
-                    val dock = if (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true) {
+                    val dock = if (homeDockAndMenu || (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true)) {
                         GlassDockContract.bind(loader)
                     } else null
                     installAppearanceHost(app, app.classLoader, appearanceState, ::reportHotUpdate, dockContract = dock)
@@ -253,9 +255,7 @@ class HookEntry : XposedModule() {
                 if (captureTarget) reportHotUpdate()
                 reconnectState = null
             }
-            if (captureTarget || process == "$LAUNCHER:cocktailsettings" ||
-                (app.packageName == LAUNCHER && Build.VERSION.SDK_INT < 37)
-            ) {
+            if (captureTarget || process == "$LAUNCHER:cocktailsettings" || homeDockAndMenu) {
                 install()
             } else {
                 DexSymbols.whenDiscovered(app) {
@@ -280,7 +280,8 @@ class HookEntry : XposedModule() {
 
     private fun isAppearanceHost(name: String, packageName: String): Boolean =
         (packageName == SYSTEM_UI && (name == SYSTEM_UI || CrashGuard.isSystemUiAppearanceHelper(name))) ||
-            (packageName == LAUNCHER && (name == LAUNCHER || name == "$LAUNCHER:cocktailsettings"))
+            (packageName == LAUNCHER && (name == LAUNCHER ||
+                (name == "$LAUNCHER:cocktailsettings" && GlassTargets.supportsFullHomeGlass())))
 
     private fun installAppearanceHost(
         app: Application,

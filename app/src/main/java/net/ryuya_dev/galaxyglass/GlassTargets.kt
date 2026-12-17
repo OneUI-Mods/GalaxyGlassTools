@@ -18,10 +18,22 @@ internal object GlassTargets {
     fun canCheckHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
     /** SystemUI 向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
-    fun canCheckSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 37
+    fun canCheckSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
 
     /** ビルド番号・メーカー名縛りを廃止し、対象 SDK と DexKit／クラス契約検証で判定する。 */
     fun supportsSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = canCheckSystemGlass(sdk)
+
+    /** ドックと長押しメニュー以外のホーム機能と Edge 設定は One UI 9 以降で検査する。 */
+    fun supportsFullHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 37
+
+    enum class HostStartMode { DOCK_ONLY, REVIEWED_PREPARED, DISCOVERED_OR_DOCK }
+
+    fun resolveHostStartMode(target: String, sdk: Int = Build.VERSION.SDK_INT): HostStartMode =
+        when {
+            target == LAUNCHER && !supportsFullHomeGlass(sdk) -> HostStartMode.DOCK_ONLY
+            supportsSystemGlass(sdk) -> HostStartMode.REVIEWED_PREPARED
+            else -> HostStartMode.DISCOVERED_OR_DOCK
+        }
 
     /** 一般アプリ向けグラス契約の検査対象 SDK かを判定する。 */
     fun canCheckApplicationGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36

@@ -1,7 +1,9 @@
 package net.ryuya_dev.galaxyglass
 
+import net.ryuya_dev.galaxyglass.GlassTargets.HostStartMode
 import net.ryuya_dev.galaxyglass.compat.DexKitConfig
 import net.ryuya_dev.galaxyglass.compat.DexKitProvider
+import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,13 +17,67 @@ class GlassTargetsAndDexConfigTest {
         assertTrue(GlassTargets.canCheckHomeGlass(36))
         assertTrue(GlassTargets.canCheckHomeGlass(37))
 
-        assertFalse(GlassTargets.canCheckSystemGlass(36))
-        assertTrue(GlassTargets.canCheckSystemGlass(37))
-        assertTrue(GlassTargets.supportsSystemGlass(38))
+        assertFalse(GlassTargets.supportsFullHomeGlass(35))
+        assertFalse(GlassTargets.supportsFullHomeGlass(36))
+        assertTrue(GlassTargets.supportsFullHomeGlass(37))
+
+        assertFalse(GlassTargets.canCheckSystemGlass(35))
+        assertFalse(GlassTargets.supportsSystemGlass(35))
+        for (sdk in 36..38) {
+            assertTrue(GlassTargets.canCheckSystemGlass(sdk))
+            assertTrue(GlassTargets.supportsSystemGlass(sdk))
+        }
 
         assertFalse(GlassTargets.supportsCaptureGlass(35))
         assertTrue(GlassTargets.supportsCaptureGlass(36))
         assertTrue(GlassTargets.supportsCaptureGlass(37))
+    }
+
+    @Test
+    fun hostStartModeKeepsAndroid16HomeOnDockContract() {
+        fun home(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.LAUNCHER, sdk)
+        fun systemUi(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.SYSTEM_UI, sdk)
+
+        assertEquals(HostStartMode.DOCK_ONLY, home(35))
+        assertEquals(HostStartMode.DOCK_ONLY, home(36))
+        assertEquals(HostStartMode.REVIEWED_PREPARED, home(37))
+        assertEquals(HostStartMode.DISCOVERED_OR_DOCK, systemUi(35))
+        assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(36))
+        assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(37))
+    }
+
+    @Test
+    fun stableClassNamesAllowNamedClassesAndNestedTypes() {
+        listOf(
+            "com.android.systemui.volume.view.standard.VolumePanelWindow",
+            "androidx.compose.ui.Modifier",
+            "androidx.lifecycle.Lifecycle\$State",
+            "com.android.systemui.qs.QSHost",
+            "com.samsung.systemui.splugins.SPluginInstanceManager\$PluginContextWrapper",
+            "com.example_v2.Test",
+        ).forEach { assertTrue(it, DexSymbols.isStableClassName(it)) }
+    }
+
+    @Test
+    fun stableClassNamesRejectObfuscatedAnonymousAndSyntheticTypes() {
+        listOf(
+            "B7.e", "ig.m", "vb.j0", "f6.o",
+            "com.honeyspace.gesture.presentation.a",
+            "com.android.systemui.samsung.quicksetting.ui.panel.SecQuickSettingHeaderKt\$1",
+            "com.example.Foo\$\$ExternalSyntheticLambda0",
+            "com.example.Window\$\$ExternalSyntheticLambda0",
+            "com.example.Window\$ExternalSyntheticLambda0",
+            "com.example.Window\$r8\$Lambda",
+            "com.example.Window\$a123",
+            "com.example.Window\$ABCDEF",
+            "com.example.Window\$Foo",
+            "com.example.Window\$",
+            "com.example.Window\$\$State",
+            "com.example.foo123.Window\$1234",
+            "com.example.a123", "com.example.ABCD", "com.example.Foo",
+            "Window", "example.Window", "a.example.Window", "com.Example.Window",
+            "com.1example.Window", "com.ex-ample.Window", "com..Window", "com.example.",
+        ).forEach { assertFalse(it, DexSymbols.isStableClassName(it)) }
     }
 
     @Test

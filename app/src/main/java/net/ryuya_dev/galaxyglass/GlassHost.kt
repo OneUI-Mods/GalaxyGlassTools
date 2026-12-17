@@ -46,6 +46,7 @@ internal class GlassHost(
     @Volatile private var screenInteractive = false
     private var screenEventGeneration = 0
     private var quick: GlassQuickTiles? = null
+    private var composePlatesUnavailable = false
     private var cards: GlassNotificationCards? = null
     private var popups: GlassNotificationPopups? = null
     private var notificationShade: GlassNotificationShade? = null
@@ -111,9 +112,12 @@ internal class GlassHost(
     fun start(previous: Array<*>? = null, ready: (() -> Unit)? = null) {
         onReady = ready
         if (Build.VERSION.SDK_INT < 33) return
-        if (dockContract != null) {
-            if (!GlassTargets.canCheckHomeGlass()) return
-        } else if (!GlassTargets.canCheckSystemGlass()) return
+        val supported = when {
+            dockContract != null -> GlassTargets.canCheckHomeGlass()
+            systemUi -> GlassTargets.canCheckSystemGlass()
+            else -> GlassTargets.supportsFullHomeGlass()
+        }
+        if (!supported) return
         if (homeEdgeOnly) {
             edgeSettings = GlassLauncherControls(app, loader, {
                 if (appearance.home && keyguard?.isKeyguardLocked == false) appearance.strength else 0
@@ -358,8 +362,12 @@ internal class GlassHost(
             update(GlassAppearance.SYSTEM_SURFACES, next.systemSurfaces, systemSurfaces != null) {
                 installSystemSurfaces()
             }
-            if (quick == null) runCatching { installQuickSurfaces() }
-                .onFailure { HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${it.javaClass.simpleName}") }
+            if (quick == null && GlassAppearance.QUICK !in unavailable && !composePlatesUnavailable) {
+                runCatching { installQuickSurfaces() }.onFailure {
+                    composePlatesUnavailable = true
+                    HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${it.javaClass.simpleName}")
+                }
+            }
         } else if (!systemUi && !homeEdgeOnly) {
             update(GlassAppearance.HOME, next.home, dock != null) {
                 dock = GlassHomeSurfaces(app, loader, main, worker, { if (appearance.home) appearance.strength else 0 },
@@ -394,6 +402,9 @@ internal class GlassHost(
         try {
             installSystemSurfaces()
         } catch (error: Exception) {
+            unavailable += GlassAppearance.SYSTEM_SURFACES
+            HookEntry.log("GLASS_SYSTEM_HELPER_UNAVAILABLE ${error.javaClass.simpleName}")
+        } catch (error: LinkageError) {
             unavailable += GlassAppearance.SYSTEM_SURFACES
             HookEntry.log("GLASS_SYSTEM_HELPER_UNAVAILABLE ${error.javaClass.simpleName}")
         }
