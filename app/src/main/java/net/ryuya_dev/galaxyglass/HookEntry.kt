@@ -245,9 +245,8 @@ class HookEntry : XposedModule() {
                     installCapture(app, loader, state.getOrNull(2))
                 } else {
                     val appearanceState = state.getOrNull(2) as? Array<*>
-                    val dock = if (homeDockAndMenu || (app.packageName == LAUNCHER && appearanceState?.getOrNull(7) == true)) {
-                        GlassDockContract.bind(loader)
-                    } else null
+                    // 旧版でドックと長押しメニューのみに制限していた端末も、更新後の条件で判定する。
+                    val dock = if (homeDockAndMenu) GlassDockContract.bind(loader) else null
                     installAppearanceHost(app, app.classLoader, appearanceState, ::reportHotUpdate, dockContract = dock)
                 }
                 if (deadline > 0) scheduleCaptureHealth(guard, deadline)
@@ -333,7 +332,7 @@ class HookEntry : XposedModule() {
         main.postAtTime(mark, deadline)
     }
 
-    /** Returns false when this process gets no hook at all. */
+    /** このプロセスにフックを登録しない場合は false を返す。 */
     private fun attachApplicationGlass(param: PackageReadyParam): Boolean {
         if (!GlassTargets.canCheckApplicationGlass() || process == "system" || process == "system_server" ||
             !ApplicationGlassTargets.includes(param.applicationInfo) || apiVersion < 102 ||
@@ -356,10 +355,7 @@ class HookEntry : XposedModule() {
         return true
     }
 
-    /**
-     * Nothing in this process can take part in a hot reload. A detached entry lets the framework
-     * decline the next generation before it loads another copy of the module here.
-     */
+    /** ホット更新の対象がないプロセスでは、次世代の読み込み前に除外できるよう登録を解除する。 */
     private fun detachUnused() {
         log("GLASS_MODULE_DETACHED process=$process")
         detach()

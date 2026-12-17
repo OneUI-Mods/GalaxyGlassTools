@@ -40,12 +40,13 @@ import androidx.annotation.RequiresApi
 import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Styles launcher-owned controls while leaving their native layout, actions and animation attached. */
+/** ホームの配置、操作、アニメーションを保ったまま各操作部を装飾する。 */
 @RequiresApi(33)
 internal class GlassLauncherControls(
     context: Context,
@@ -310,7 +311,7 @@ internal class GlassLauncherControls(
                 stock.alpha = alpha
             }
             safely {
-                // Samsung moves this inner plate with the first visible row, below recommendations.
+                // おすすめ欄の下では、内側の背景が表示中の先頭行と一緒に移動する。
                 bounds.set(stock.bounds)
                 if (bounds.isEmpty || !bounds.intersect(drawable.bounds)) return@safely
                 outline.setEmpty()
@@ -358,6 +359,7 @@ internal class GlassLauncherControls(
     }
 
     private fun hookRecentsTaskMenu(loader: ClassLoader) {
+        if (!DexSymbols.isReviewedStock(loader)) return
         val owner = DexSymbols.findClass("ig.m", false, loader).asSubclass(PopupWindow::class.java)
         val target = DexSymbols.findClass("ig.l", false, loader)
         val show = owner.getDeclaredMethod("b", View::class.java, target)
@@ -381,10 +383,6 @@ internal class GlassLauncherControls(
         ).asSubclass(View::class.java)
         val controller = folder.getMethod("getBackgroundController")
         val backgrounds = controller.returnType.getMethod("getAllowBackgroundView")
-        val model = DexSymbols.findClass("vb.j0", false, loader)
-        val observer = DexSymbols.findClass("com.honeyspace.common.interfaces.BlurObserverManager", false, loader)
-        val style = DexSymbols.findClass("com.honeyspace.sdk.source.entity.SpannableStyle", false, loader)
-        val setup = folder.getDeclaredMethod("u", model, observer, style, java.lang.Integer.TYPE)
         val find: (View) -> Unit = { view ->
             if (folder.isInstance(view)) safely {
                 val owner = controller.invoke(view) ?: return@safely
@@ -392,13 +390,21 @@ internal class GlassLauncherControls(
                 (layers.firstOrNull() as? View)?.let { watch(it, Role.LARGE_FOLDER) }
             }
         }
+        // 初期化メソッドを特定できない場合も、既存ビューの走査から背景を検出する。
+        largeFolderType = folder
+        findLargeFolder = find
+        val observer = DexSymbols.findClass("com.honeyspace.common.interfaces.BlurObserverManager", false, loader)
+        val style = DexSymbols.findClass("com.honeyspace.sdk.source.entity.SpannableStyle", false, loader)
+        val setup = findLargeFolderSetupMethod(folder, observer, style) ?: run {
+            if (!DexSymbols.isReviewedStock(loader)) return
+            val model = DexSymbols.findClass("vb.j0", false, loader)
+            folder.getDeclaredMethod("u", model, observer, style, java.lang.Integer.TYPE)
+        }
         ModernHook.aroundMethod(setup) { chain ->
             val result = chain.proceed()
             find(chain.thisObject as View)
             result
         }
-        largeFolderType = folder
-        findLargeFolder = find
     }
 
     private fun hookLauncherPlates() {
@@ -445,6 +451,7 @@ internal class GlassLauncherControls(
     }
 
     private fun hookDrawerSearchBinding(loader: ClassLoader) {
+        if (!DexSymbols.isReviewedStock(loader)) return
         val controller = DexSymbols.findClass("s8.n", false, loader)
         val binding = controller.getDeclaredField("e").apply { isAccessible = true }
         val background = binding.type.getDeclaredField("g").apply { isAccessible = true }
@@ -461,8 +468,7 @@ internal class GlassLauncherControls(
     }
 
     private fun hookFinderPlates(loader: ClassLoader) {
-        // Finder's card binders fetch these themed drawables and assign them to a View.
-        // Track the exact returned instances, so no other background is affected.
+        // Finder が取得した描画オブジェクトだけを追跡し、ほかの背景に影響させない。
         val plateResources = buildMap {
             for ((name, role) in listOf("search_card_background" to Role.FINDER_CARD,
                 "search_card_chip_background" to Role.FINDER_CHIP)) {
@@ -477,11 +483,13 @@ internal class GlassLauncherControls(
         val main = Looper.getMainLooper()
         val load = Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType, Resources.Theme::class.java)
         val assign = View::class.java.getMethod("setBackground", Drawable::class.java)
-        for (owner in listOf("j7.j0", "j7.m", "j7.q", "j7.w", "k7.a")) {
-            runCatching {
-                val type = DexSymbols.findClass(owner, false, loader)
-                val method = if (owner == "k7.a") "z" else "r"
-                type.declaredMethods.filter { it.name == method }.forEach(ModernHook::deoptimize)
+        if (DexSymbols.isReviewedStock(loader)) {
+            for (owner in listOf("j7.j0", "j7.m", "j7.q", "j7.w", "k7.a")) {
+                runCatching {
+                    val type = DexSymbols.findClass(owner, false, loader)
+                    val method = if (owner == "k7.a") "z" else "r"
+                    type.declaredMethods.filter { it.name == method }.forEach(ModernHook::deoptimize)
+                }
             }
         }
         val capture = ModernHook.aroundMethod(load) { chain ->
@@ -522,7 +530,7 @@ internal class GlassLauncherControls(
             val role = showing.get()
             if (role != null) safely {
                 val list = menuList.invoke(chain.thisObject) as? View ?: return@safely
-                // PopupWindow draws its stock plate in a parent of the menu ListView.
+                // PopupWindow の標準背景はメニューのリストの親に描画される。
                 val plate = generateSequence(list.parent as? View) { it.parent as? View }
                     .firstOrNull { it.background != null }
                 watch(plate ?: list, role)
@@ -548,16 +556,18 @@ internal class GlassLauncherControls(
         }
         bind(Role.DRAWER_POPUP, "com.honeyspace.ui.honeypots.appscreen.presentation.AppscreenPot",
             "showPopupMenu", View::class.java)
-        bind(Role.FINDER_POPUP, "g7.h0", "G", View::class.java)
         bind(Role.RECENTS_OVERFLOW, "com.honeyspace.ui.honeypots.recentscreen.presentation.RecentscreenPot",
             "showPopupMenu")
         bind(Role.MULTI_SELECT_MENU, "com.honeyspace.ui.common.MultiSelectContextPopupMenu",
             "createAndShowContextPopupMenu", View::class.java, MotionEvent::class.java,
             java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
-        install("context_menus") {
-            val callback = DexSymbols.findClass("kotlin.jvm.functions.Function1", false, loader)
-            bind(Role.HOME_CONTEXT_MENU, "kc.b", "b", View::class.java, callback)
-            bind(Role.DEX_CONTEXT_MENU, "s9.a", "b", View::class.java, java.lang.Integer.TYPE, Point::class.java, callback)
+        if (DexSymbols.isReviewedStock(loader)) {
+            bind(Role.FINDER_POPUP, "g7.h0", "G", View::class.java)
+            install("context_menus") {
+                val callback = DexSymbols.findClass("kotlin.jvm.functions.Function1", false, loader)
+                bind(Role.HOME_CONTEXT_MENU, "kc.b", "b", View::class.java, callback)
+                bind(Role.DEX_CONTEXT_MENU, "s9.a", "b", View::class.java, java.lang.Integer.TYPE, Point::class.java, callback)
+            }
         }
         if (!installed) showHook.unhook()
     }
@@ -590,7 +600,7 @@ internal class GlassLauncherControls(
         }
     }
 
-    /** Also recognises controls which were inflated before the module became ready. */
+    /** モジュールの準備完了前に生成された操作部も検出する。 */
     fun find(view: View) {
         val id = view.id
         if (quickOptionsOnly) {
@@ -610,7 +620,7 @@ internal class GlassLauncherControls(
             (id == pageActionsId || id == homeScreenId || id == drawerId || id == optionId ||
                 id == tabsId || id == searchId || id == finderInputId || plate != null)
         if (!isTabIndicator && !isLargeFolder && !knownControl) return
-        // Resource ownership matters only for views that can actually receive glass.
+        // ガラス効果の候補に絞ってリソースの所有元を確認する。
         if (id != View.NO_ID && !ownsResource(view.resources, id)) return
         if (isTabIndicator) findProfileIndicator(view)
         if (isLargeFolder) findLargeFolder?.invoke(view)
@@ -630,7 +640,7 @@ internal class GlassLauncherControls(
             val host = watched.get() ?: return@safely
             for (index in 0 until host.childCount) {
                 val child = host.getChildAt(index)
-                // Home Up adds its DIY label directly beside Samsung's two image buttons.
+                // Home Up の DIY ラベルは標準の画像ボタン 2 個の隣に追加される。
                 if (child is LinearLayout || child is TextView) watch(child, Role.PAGE_EDIT_ACTION)
             }
         }
@@ -672,13 +682,13 @@ internal class GlassLauncherControls(
         private fun bindPopup() {
             val host = screen.get() ?: return
             if (level() <= 0 || !host.isShown) return
-            // In-place menus are direct children of the active screen.
+            // 画面内のメニューは表示中の画面の直下に配置される。
             for (index in host.childCount - 1 downTo 0) {
                 val child = host.getChildAt(index)
                 if (child.javaClass.name != popupName) continue
                 if (lastPopup.get() === child) return
                 lastPopup = WeakReference(child)
-                // Resolve from the live popup class. Launcher variants load this name separately.
+                // ホームの種類ごとに同名のクラスが読み込まれるため、実際のポップアップから解決する。
                 val access = quickOptionAccess(child)
                 (access.container.get(child) as? View)?.let { refresh(it, Role.MENU) }
                 (access.title.get(child) as? View)?.let { refresh(it, Role.MENU_TITLE) }
@@ -897,7 +907,7 @@ internal class GlassLauncherControls(
             } else 0
             titleAdjustment = if (addedWidth > 0) TitleAdjustment(originalWidth, originalMargin, addedWidth) else null
             if (params.width != originalWidth + addedWidth || params.marginEnd != originalMargin - addedWidth) {
-                // Borrow space occupied by hidden controls while keeping the pencil and its hit area in place.
+                // 鉛筆アイコンとタップ領域を動かさず、非表示の操作部の空きを使う。
                 params.width = originalWidth + addedWidth
                 params.marginEnd = originalMargin - addedWidth
                 label.layoutParams = params
@@ -976,8 +986,17 @@ internal class GlassLauncherControls(
     }
 
     companion object {
+        /** 第1引数のモデル名に依存せず、残りの引数が一致する唯一のインスタンスメソッドを選ぶ。 */
+        internal fun findLargeFolderSetupMethod(folder: Class<*>, observer: Class<*>, style: Class<*>): Method? =
+            folder.declaredMethods.singleOrNull { method ->
+                !Modifier.isStatic(method.modifiers) && method.parameterCount == 4 &&
+                    method.parameterTypes.let { types ->
+                        types[1] == observer && types[2] == style && types[3] == Int::class.javaPrimitiveType
+                    }
+            }
+
         private fun titleEditTextGetter(type: Class<*>): java.lang.reflect.Method {
-            // One UI 7 uses a different accessor for the same editable title view.
+            // One UI 7 では同じ編集用タイトルビューの取得メソッド名が異なる。
             val getter = try {
                 type.getMethod("getTitleEditText")
             } catch (_: NoSuchMethodException) {
@@ -1063,7 +1082,7 @@ internal class GlassLauncherControls(
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Re-renders Samsung's menu crop once. The menu children stay on their original display list. */
+    /** メニュー背景の切り抜きだけを再描画し、子ビューの描画リストは維持する。 */
     private class MenuFrost(density: Float) {
         private val node = RenderNode("Quick options background")
         private val destination = RectF()

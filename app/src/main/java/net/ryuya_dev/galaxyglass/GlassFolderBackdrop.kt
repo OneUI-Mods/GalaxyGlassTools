@@ -19,13 +19,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import androidx.annotation.RequiresApi
+import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Styles the two surfaces Samsung hands off between during a folder transition. */
+/** フォルダの開閉時に切り替わる背景を装飾する。 */
 @RequiresApi(33)
 internal class GlassFolderBackdrop(
     private val loader: ClassLoader,
@@ -47,7 +48,6 @@ internal class GlassFolderBackdrop(
 
     private val popup = folderType("OpenPopupFolderContainer")
     private val full = folderType("OpenFullFolderContainer")
-    private val folderTray = folderType("OpenFolderFRView")
     private val stroke = folderType("StrokeBackground")
     private val blur = folderType("BlurBackground")
     private val popupRadius = stroke.getDeclaredMethod("getRadius")
@@ -79,50 +79,62 @@ internal class GlassFolderBackdrop(
                 if (parent != null) child(parent, stroke)?.let { surfaces[it]?.invalidateSelf() }
                 result
             }
-            // Both lifecycle methods can replace the stock tray background.
-            for (callback in listOf("b", "f")) {
+            steadyHooks += ModernHook.hookAllConstructors(full, object : ModernHook.Callback() {
+                override fun afterHookedMethod(param: ModernHook.Param) {
+                    if (!param.hasThrowable()) safely("full") { watchFullFolder(param.thisObject as View) }
+                }
+            })
+        } catch (error: Throwable) {
+            steadyHooks.asReversed().forEach { it.unhook() }
+            throw error
+        }
+        // BZI9 固有の補助フックが使えなくても、通常の背景監視は維持する。
+        if (DexSymbols.isReviewedStock(loader)) {
+            for (callback in listOf("b", "f")) safely("full_binding") {
                 val method = full.getDeclaredMethod(callback, Boolean::class.javaPrimitiveType)
-                steadyHooks += ModernHook.aroundMethod(method) { chain ->
+                ModernHook.aroundMethod(method) { chain ->
                     val result = chain.proceed()
                     safely("full") { styleFullFolder(chain.thisObject) }
                     result
                 }
             }
-            // The first full-folder background is supplied by the generated layout binding.
-            val binding = DexSymbols.findClass("gb.t", false, loader)
-            val bind = binding.getDeclaredMethod("executeBindings")
-            val root = binding.getMethod("getRoot")
-            ModernHook.deoptimize(bind)
-            steadyHooks += ModernHook.aroundMethod(bind) { chain ->
-                val result = chain.proceed()
-                if (level() > 0) safely("full") {
-                    val folder = root.invoke(chain.thisObject)
-                    if (full.isInstance(folder)) styleFullFolder(requireNotNull(folder))
+            safely("full_binding") {
+                val binding = DexSymbols.findClass("gb.t", false, loader)
+                val bind = binding.getDeclaredMethod("executeBindings")
+                val root = binding.getMethod("getRoot")
+                ModernHook.deoptimize(bind)
+                ModernHook.aroundMethod(bind) { chain ->
+                    val result = chain.proceed()
+                    if (level() > 0) safely("full") {
+                        val folder = root.invoke(chain.thisObject)
+                        if (full.isInstance(folder)) styleFullFolder(requireNotNull(folder))
+                    }
+                    result
                 }
-                result
             }
-        } catch (error: Throwable) {
-            steadyHooks.asReversed().forEach { it.unhook() }
-            throw error
+            safely("transition") { hookTransition(loader) }
         }
-        safely("transition") { hookTransition(loader) }
     }
 
     fun find(view: View) = safely("attach") {
         when {
             popup.isInstance(view) && view is ViewGroup -> child(view, stroke)?.let(::watchStroke)
-            full.isInstance(view) -> styleFullFolder(view)
+            full.isInstance(view) -> watchFullFolder(view)
         }
     }
 
     fun idleForHotReload() = active.isEmpty()
 
     fun close() {
-        for ((view, listener) in attachments.toList()) view.removeOnAttachStateChangeListener(listener)
+        for ((view, listener) in attachments.toList()) {
+            view.removeOnAttachStateChangeListener(listener)
+            if (listener is FullFolderWatch) listener.cancelPreDraw()
+        }
         attachments.clear()
         for ((view, plate) in surfaces.toList()) {
             plate.clearCrop()
-            if (view.background === plate) view.background = plate.drawable
+            if (view.background === plate) view.background = plate.original
+            if (view is ImageView && view.drawable === plate) view.setImageDrawable(plate.original)
         }
         surfaces.clear()
         motionByView.clear()
@@ -133,11 +145,18 @@ internal class GlassFolderBackdrop(
             if (level() <= 0) it.clearCrop()
             it.invalidateSelf()
         }
-        if (level() > 0) surfaces.keys.toList().filter { it.isAttachedToWindow && stroke.isInstance(it) }
-            .forEach { safely("popup") { styleStroke(it) } }
+        if (level() <= 0) return
+        for (view in attachments.keys.toList()) {
+            if (!view.isAttachedToWindow) continue
+            when {
+                stroke.isInstance(view) -> safely("popup") { styleStroke(view) }
+                full.isInstance(view) -> safely("full") { styleFullFolder(view) }
+            }
+        }
     }
 
     private fun hookTransition(loader: ClassLoader) {
+        val folderTray = folderType("OpenFolderFRView")
         val animator = DexSymbols.findClass("lb.e0", false, loader)
         val prepare = animator.getDeclaredMethod("A",
             Long::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -146,7 +165,7 @@ internal class GlassFolderBackdrop(
             Point::class.java, PointF::class.java,
         )
         val cleanup = animator.getDeclaredMethod("t")
-        // BZI9's animator keeps the backdrop ImageView in a separate field from its copied app icons.
+        // BZI9 のアニメーターは背景画像と複製したアプリアイコンを別のフィールドに保持する。
         val image = animator.getDeclaredField("i").apply { isAccessible = true }
         val target = animator.getDeclaredField("e").apply { isAccessible = true }
         val info = animator.getDeclaredField("d").apply { isAccessible = true }
@@ -167,7 +186,7 @@ internal class GlassFolderBackdrop(
                     val originalIcon = icon.get(nativeInfo) as? View
                     val nativeRadius = radius.getInt(nativeInfo).toFloat()
                     val opening = chain.args[1] as Boolean
-                    val settled = (target.get(owner) as? View)?.let(::backgroundHost)
+                    val settled = (target.get(owner) as? View)?.let { backgroundHost(it, folderTray) }
                     val iconCorner = originalIcon?.let { minOf(it.width, it.height) * 0.26f } ?: 0f
                     endMotion(owner)
                     val motion = Motion(view, settled, iconCorner, opening)
@@ -206,7 +225,7 @@ internal class GlassFolderBackdrop(
         }
     }
 
-    private fun backgroundHost(target: View): View? = when {
+    private fun backgroundHost(target: View, folderTray: Class<*>): View? = when {
         popup.isInstance(target) && target is ViewGroup -> child(target, stroke)
         folderTray.isInstance(target) && full.isInstance(target.parent) -> target
         else -> null
@@ -244,10 +263,40 @@ internal class GlassFolderBackdrop(
         plate.corner = popupRadius.invoke(view) as Float
         plate.blurView = WeakReference(child(parent, blur))
         if (view.background !== plate) {
-            val stock = view.background ?: ColorDrawable(Color.TRANSPARENT)
-            plate.setDrawable(stock)
+            plate.original = view.background
             view.background = plate
-            stock.callback = plate
+            plate.drawable?.callback = plate
+        }
+    }
+
+    private fun watchFullFolder(view: View) {
+        if (view in attachments) return
+        val listener = FullFolderWatch()
+        attachments[view] = listener
+        view.addOnAttachStateChangeListener(listener)
+        if (view.isAttachedToWindow) listener.onViewAttachedToWindow(view)
+    }
+
+    private inner class FullFolderWatch : View.OnAttachStateChangeListener {
+        private var preDraw: OneShotPreDrawListener? = null
+
+        override fun onViewAttachedToWindow(view: View) {
+            cancelPreDraw()
+            safely("full") { styleFullFolder(view) }
+            // 接続後にホームが背景を設定し直す場合に備え、初回描画の直前にも確認する。
+            preDraw = OneShotPreDrawListener.add(view) {
+                preDraw = null
+                if (attachments[view] === this && view.isAttachedToWindow) {
+                    safely("full") { styleFullFolder(view) }
+                }
+            }
+        }
+
+        override fun onViewDetachedFromWindow(view: View) = cancelPreDraw()
+
+        fun cancelPreDraw() {
+            preDraw?.removeListener()
+            preDraw = null
         }
     }
 
@@ -284,6 +333,13 @@ internal class GlassFolderBackdrop(
 
     private inner class Plate(view: View, stock: Drawable?, var corner: Float, private val role: Role) :
         DrawableWrapper(stock ?: ColorDrawable(Color.TRANSPARENT)) {
+        // 描画用の透明な代替背景と、解除時に戻す元の背景を区別する。
+        var original: Drawable? = stock
+            set(value) {
+                field = value
+                setDrawable(value ?: ColorDrawable(Color.TRANSPARENT))
+            }
+
         private val host = WeakReference(view)
         private val density = view.resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -336,8 +392,7 @@ internal class GlassFolderBackdrop(
             val motion = motionByView[view]
             val settled = motion?.settled?.get()
             val fraction = motion?.openFraction ?: 1f
-            // The native progress already includes the gesture or spring curve. Match the two
-            // backgrounds on that clock and keep their combined coverage from jumping at teardown.
+            // ジェスチャーやばねの進捗に両方の背景を合わせ、終了時の濃度の急変を防ぐ。
             val opacity = when {
                 motion == null || settled == null -> 1f
                 animated && !settled.isShown -> 1f
@@ -361,7 +416,7 @@ internal class GlassFolderBackdrop(
             }
 
             if (role != Role.POPUP) {
-                // Preserve the native artwork, including previews in large folders.
+                // 大フォルダのプレビューを含む元の描画を残す。
                 val stockOpacity = ((255 - strength * 0.92f) * opacity).roundToInt().coerceIn(0, 255)
                 drawStock(canvas, stockOpacity)
             }

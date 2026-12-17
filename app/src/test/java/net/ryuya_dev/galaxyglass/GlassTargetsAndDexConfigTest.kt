@@ -6,6 +6,7 @@ import net.ryuya_dev.galaxyglass.compat.DexKitProvider
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,7 +19,7 @@ class GlassTargetsAndDexConfigTest {
         assertTrue(GlassTargets.canCheckHomeGlass(37))
 
         assertFalse(GlassTargets.supportsFullHomeGlass(35))
-        assertFalse(GlassTargets.supportsFullHomeGlass(36))
+        assertTrue(GlassTargets.supportsFullHomeGlass(36))
         assertTrue(GlassTargets.supportsFullHomeGlass(37))
 
         assertFalse(GlassTargets.canCheckSystemGlass(35))
@@ -34,16 +35,70 @@ class GlassTargetsAndDexConfigTest {
     }
 
     @Test
-    fun hostStartModeKeepsAndroid16HomeOnDockContract() {
+    fun hostStartModeEnablesFullHomeFromAndroid16() {
         fun home(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.LAUNCHER, sdk)
         fun systemUi(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.SYSTEM_UI, sdk)
 
         assertEquals(HostStartMode.DOCK_ONLY, home(35))
-        assertEquals(HostStartMode.DOCK_ONLY, home(36))
+        assertEquals(HostStartMode.REVIEWED_PREPARED, home(36))
         assertEquals(HostStartMode.REVIEWED_PREPARED, home(37))
         assertEquals(HostStartMode.DISCOVERED_OR_DOCK, systemUi(35))
         assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(36))
         assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(37))
+    }
+
+    @Test
+    fun reviewedHomeRequiresAndroid17KnownVersionAndOnlyTheStockApk() {
+        val apk = "/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk"
+        fun reviewed(sdk: Int, version: Long = 1800705053L, paths: List<String> = listOf(apk)) =
+            DexSymbols.isReviewedStockApk(GlassTargets.LAUNCHER, version, paths, sdk)
+
+        assertFalse(reviewed(36))
+        assertTrue(reviewed(37))
+        assertTrue(reviewed(38))
+        assertFalse(reviewed(37, version = -1L))
+        assertFalse(reviewed(37, paths = listOf("/data/app/base.apk")))
+        assertFalse(reviewed(37, paths = listOf(apk, "/data/app/split.apk")))
+        assertFalse(DexSymbols.isReviewedStock(null))
+    }
+
+    @Test
+    fun reviewedSystemUiStillAcceptsBothStockLocationsOnAndroid16() {
+        for (root in listOf("/system_ext", "/system")) {
+            val paths = listOf("$root/priv-app/SystemUI/SystemUI.apk")
+            assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 36L, paths, 35))
+            assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 36L, paths, 36))
+            assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 37L, paths, 37))
+        }
+    }
+
+    private class Observer
+    private class Style
+    private class Folder {
+        fun renamed(model: String, observer: Observer, style: Style, count: Int) = Unit
+        fun swapped(model: String, style: Style, observer: Observer, count: Int) = Unit
+    }
+    private class MissingSetup {
+        fun short(model: Any, observer: Observer, style: Style) = Unit
+        fun boxed(model: Any, observer: Observer, style: Style, count: Int?) = Unit
+
+        companion object {
+            @JvmStatic fun staticSetup(model: Any, observer: Observer, style: Style, count: Int) = Unit
+        }
+    }
+    private class AmbiguousFolder {
+        fun first(model: String, observer: Observer, style: Style, count: Int) = Unit
+        fun second(model: Any, observer: Observer, style: Style, count: Int) = Unit
+    }
+
+    @Test
+    fun largeFolderSetupRequiresOneMatchingInstanceMethod() {
+        fun find(folder: Class<*>) =
+            GlassLauncherControls.findLargeFolderSetupMethod(folder, Observer::class.java, Style::class.java)
+
+        assertEquals("renamed", find(Folder::class.java)?.name)
+        assertNull(find(MissingSetup::class.java))
+        assertNull(find(AmbiguousFolder::class.java))
     }
 
     @Test

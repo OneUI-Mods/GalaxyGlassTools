@@ -9,8 +9,7 @@ Galaxy Glass Tools is a Vector/libxposed module that adds glass effects to Galax
 Galaxy Glass Tools runs on Galaxy devices with Android 15 (API 35) or later. It checks each target app's classes, methods, and fields at runtime and applies each effect only when its requirements are met.
 
 - **Android 15 and later** — Glass effects are available for the One UI Home dock and long-press menu.
-- **Android 16 and later** — You also get SystemUI and Samsung Capture support and can add other system apps to the scope in bulk.
-- **Android 17 and later** — Glass effects also extend to One UI Home folders and Edge panel settings.
+- **Android 16 and later** — Glass effects also extend to One UI Home folders and menus, Edge panel settings, SystemUI, and Samsung Capture. You can add other system apps to the scope in bulk.
 
 The dock checks its own method signatures, so it can work even when other Home effects are unavailable. In `v0.4.65`, the dock's glass background smoothly follows the wallpaper as it zooms and shifts when you open, close, or switch apps.
 

@@ -23,8 +23,8 @@ internal object GlassTargets {
     /** ビルド番号・メーカー名縛りを廃止し、対象 SDK と DexKit／クラス契約検証で判定する。 */
     fun supportsSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = canCheckSystemGlass(sdk)
 
-    /** ドックと長押しメニュー以外のホーム機能と Edge 設定は One UI 9 以降で検査する。 */
-    fun supportsFullHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 37
+    /** ドックと長押しメニュー以外のホーム機能と Edge 設定は One UI 8（Android 16）以降で検査する。 */
+    fun supportsFullHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
 
     enum class HostStartMode { DOCK_ONLY, REVIEWED_PREPARED, DISCOVERED_OR_DOCK }
 

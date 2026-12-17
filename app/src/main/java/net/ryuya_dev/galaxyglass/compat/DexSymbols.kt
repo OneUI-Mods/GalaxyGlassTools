@@ -4,6 +4,7 @@ import net.ryuya_dev.galaxyglass.BuildConfig
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import net.ryuya_dev.galaxyglass.GlassTargets
@@ -13,12 +14,13 @@ import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.util.WeakHashMap
 
-/** Reflection uses cached, APK-scoped proof. No DexKit bridge or Binder call in a hook callback. */
+/** フック内では APK ごとの検証結果をキャッシュから参照し、DexKit や Binder を呼び出さない。 */
 object DexSymbols {
     private data class Group(
         val paths: List<String>,
         val bindings: Map<String, String?>,
         val ambiguous: Boolean = false,
+        val reviewedStock: Boolean = false,
     ) {
         val classes =
             bindings.entries
@@ -71,7 +73,7 @@ object DexSymbols {
         synchronized(waiting) { waiting.clear() }
     }
 
-    /** Unknown host versions wait for proof without blocking the application's main thread. */
+    /** 未検証のホストではメインスレッドを塞がずに検証結果を待つ。 */
     fun whenPrepared(context: Context, action: () -> Unit) {
         configure(context)
         if (context.packageName !in DexKitConfig.HOSTS) {
@@ -87,7 +89,7 @@ object DexSymbols {
         action()
     }
 
-    /** Semantic-only features need actual bindings even on a previously reviewed host version. */
+    /** 探索結果が必要な機能は、検証済みのホストでも探索完了を待つ。 */
     fun whenDiscovered(context: Context, action: () -> Unit) {
         configure(context)
         synchronized(waiting) {
@@ -104,18 +106,29 @@ object DexSymbols {
         return prepared || reviewedHost
     }
 
-    /**
-     * Used to lift an exact application-version gate only if its complete recorded contract holds.
-     */
+    /** 記録済みの契約がすべて成立するときに限り、バージョンの完全一致条件を解除する。 */
     fun provenTarget(loader: ClassLoader?): Boolean {
         if (!prepared) return false
         val data = group(loader)?.bindings ?: return false
-        // Circle Search's optional plugin is resolved by its own controller.
+        // かこって検索の任意プラグインは専用コントローラーで解決する。
         val required = data.filterKeys { it != "C:circle.recents.TaskSource" }
         return required.isNotEmpty() && required.values.all { it != null }
     }
 
     private val owners = WeakHashMap<ClassLoader, Pair<Long, Group?>>()
+
+    internal fun isReviewedStock(loader: ClassLoader?): Boolean = group(loader)?.reviewedStock == true
+
+    /** ホームの難読化名は、検証済みの One UI 9 以降の標準 APK に限って使用する。 */
+    internal fun isReviewedStockApk(pkg: String, version: Long, paths: List<String>, sdk: Int): Boolean =
+        version in DexKitConfig.KNOWN_VERSIONS[pkg].orEmpty() && when (pkg) {
+            GlassTargets.LAUNCHER -> sdk >= 37 &&
+                paths == listOf("/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk")
+            GlassTargets.SYSTEM_UI -> GlassTargets.supportsSystemGlass(sdk) &&
+                (paths == listOf("/system_ext/priv-app/SystemUI/SystemUI.apk") ||
+                    paths == listOf("/system/priv-app/SystemUI/SystemUI.apk"))
+            else -> false
+        }
 
     fun configure(context: Context) {
         if (
@@ -126,31 +139,23 @@ object DexSymbols {
             return
         configured = true
         DexRuntimeCache.configure(context)
-        // Known reviewed versions can retain their original guarded startup while preparing.
-        // An unknown version is blocked until its semantic result is available.
+        // 検証済みの標準 APK は準備中も従来通り起動し、それ以外は探索結果を待つ。
         val initial = mutableListOf<Group>()
         val reviewedStock = mutableSetOf<List<String>>()
-        for ((pkg, versions) in DexKitConfig.KNOWN_VERSIONS) {
+        for (pkg in DexKitConfig.KNOWN_VERSIONS.keys) {
             try {
                 val info = context.packageManager.getApplicationInfo(pkg, 0)
                 val version = context.packageManager.getPackageInfo(pkg, 0).longVersionCode
                 val paths = listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()
-                val stock = version in versions && when (pkg) {
-                    GlassTargets.LAUNCHER -> GlassTargets.supportsFullHomeGlass() &&
-                        paths == listOf("/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk")
-                    GlassTargets.SYSTEM_UI -> GlassTargets.supportsSystemGlass() &&
-                        (paths == listOf("/system_ext/priv-app/SystemUI/SystemUI.apk") ||
-                            paths == listOf("/system/priv-app/SystemUI/SystemUI.apk"))
-                    else -> false
-                }
+                val stock = isReviewedStockApk(pkg, version, paths, Build.VERSION.SDK_INT)
                 if (stock) reviewedStock += paths
                 if (pkg == context.packageName) reviewedHost = stock
                 val bindings =
                     if (stock) emptyMap()
                     else DexKitConfig.CLASSES_BY_TARGET[pkg].orEmpty().associate { "C:$it" to null }
-                initial += Group(paths, bindings)
+                initial += Group(paths, bindings, reviewedStock = stock)
             } catch (_: Exception) {
-                /* Optional package not installed. */
+                // 任意のパッケージを取得できない場合は次の対象へ進む。
             }
         }
         snapshot = Snapshot(snapshot.epoch + 1, initial)
@@ -180,8 +185,8 @@ object DexSymbols {
                             (0 until (values["paths.count"]?.toInt() ?: 0)).map {
                                 checkNotNull(values["paths.$it"])
                             }
-                        // Search misses must not override the named contracts on the reviewed stock APK.
-                        if (paths in reviewedStock) Group(paths, emptyMap())
+                        // 検証済み標準 APK の契約は探索結果の欠落で上書きしない。
+                        if (paths in reviewedStock) Group(paths, emptyMap(), reviewedStock = true)
                         else Group(paths, values.filterKeys {
                             it.startsWith("C:") || it.startsWith("M:") || it.startsWith("F:")
                         })
@@ -225,9 +230,9 @@ object DexSymbols {
         }
         val text = loader.toString()
         val matches = current.groups.filter { it.paths.any { path -> text.contains(path) } }
-        // Never use a similarly named class from another plugin or an ambiguous loader.
+        // 別プラグインの同名クラスや、所属先が曖昧なローダーを使用しない。
         val found =
-            if (matches.size > 1) Group(emptyList(), emptyMap(), true) else matches.singleOrNull()
+            if (matches.size > 1) Group(emptyList(), emptyMap(), ambiguous = true) else matches.singleOrNull()
         synchronized(owners) { owners[loader] = current.epoch to found }
         check(found?.ambiguous != true) { "Ambiguous APK classloader" }
         return found
@@ -280,8 +285,8 @@ object DexSymbols {
                     throw ClassNotFoundException("Unproven updated class: $name")
                 }
                 val resolved = Class.forName(actual, false, loader)
-                // A renamed plugin class can collide with a parent-loader class from another APK.
-                // Identity mappings retain Java's normal delegation for shared dependencies.
+                // 改名後のクラスが親ローダーの別 APK と衝突するのを防ぐ。
+                // 同名の共有依存クラスでは通常の親ローダーへの委譲を維持する。
                 if (actual != name && group(resolved.classLoader) !== source) {
                     throw ClassNotFoundException("Updated class belongs to another APK: $name")
                 }
@@ -391,7 +396,7 @@ object DexSymbols {
         return owner.getField(name)
     }
 
-    /** Retain the caller's original overload/boxing resolver after translating a proved name. */
+    /** 検証済みの名前に変換した後のオーバーロードとボックス化の解決は呼び出し側に委ねる。 */
     fun invocationName(owner: Class<*>, name: String, parameterCount: Int): String {
         var current: Class<*>? = owner
         while (current != null) {
