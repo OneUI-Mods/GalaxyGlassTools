@@ -7,9 +7,21 @@ import android.view.View
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
+import java.lang.reflect.Field
 import java.util.WeakHashMap
 
-/** Follows the native card's measured bounds, grouped corners and scroll clipping. */
+internal fun resolveOnKeyguardField(row: Class<*>, notification: Class<*>): Field =
+    try {
+        row.getField("mOnKeyguard")
+    } catch (_: NoSuchFieldException) {
+        notification.getField("mOnKeyguard")
+    }
+
+// One UI 8.0 では通知行だけがフィールドを持つため、シェルフなどの親では読み取らない。
+internal fun isOnKeyguard(field: Field, target: Any?): Boolean =
+    target != null && field.declaringClass.isInstance(target) && field.getBoolean(target)
+
+/** 純正カードの実測範囲、グループの角丸、スクロール時のクリップに追従する。 */
 @RequiresApi(33)
 internal class GlassNotificationCards(
     loader: ClassLoader,
@@ -51,7 +63,7 @@ internal class GlassNotificationCards(
         val contentView = row.getMethod("getContentView")
         val showNoBackground = notification.getField("mShowNoBackground")
         val headsUpLeaving = notification.getMethod("isHeadsUpAnimatingAway")
-        val onKeyguard = row.getField("mOnKeyguard")
+        val onKeyguard = resolveOnKeyguardField(row, notification)
         val mainBackground = row.getField("mBackgroundNormal")
         val original = card.getField("mBackground")
         val corners = card.getField("mCornerRadii")
@@ -76,7 +88,7 @@ internal class GlassNotificationCards(
             val native = original.get(view) as? Drawable ?: return@aroundMethod chain.proceed()
             val canvas = chain.args[0] as Canvas
             val isRow = row.isInstance(parent) && mainBackground.get(parent) === view
-            val onLock = !isShelf && isRow && onKeyguard.getBoolean(parent)
+            val onLock = !isShelf && isRow && isOnKeyguard(onKeyguard, parent)
             val enabled = if (onLock) config.lockScreen && lockScreenVisible() else config.notifications && unlocked()
             val params = if (onLock || isShelf) view.rootView.layoutParams as? WindowManager.LayoutParams else null
             val eligible = enabled && config.strength > 0 && canvas.isHardwareAccelerated && isRow &&
@@ -87,7 +99,7 @@ internal class GlassNotificationCards(
                 restore(native)
                 return@aroundMethod chain.proceed()
             }
-            // Keep the native blur layer and notification text intact. Reduce only the fill drawable.
+            // 純正のブラーと通知テキストを保ち、塗りつぶしだけを薄くする。
             val previous = softened[native]
             val originalAlpha = if (previous != null && native.alpha == previous.applied) previous.native else native.alpha
             val softening = if (onLock) 0.34f else 0.52f
@@ -97,8 +109,8 @@ internal class GlassNotificationCards(
             val result = chain.proceed()
             val bounds = native.bounds
             val radii = corners.get(view) as FloatArray
-            // On keyguard, the stock alpha is the tint over Samsung's native blur.
-            // Fade the glass at zero, then let the row's visibility and animation govern the face.
+            // ロック画面では純正のアルファ値がブラー上の着色濃度を表す。
+            // ゼロ付近でガラスをフェードさせ、それ以外では通知行の表示状態とアニメーションに従う。
             val opacity = if (onLock || isShelf) (originalAlpha / 32f).coerceAtMost(1f) else originalAlpha / 255f
             val top = clipTop.getInt(view).coerceAtLeast(0)
             val bottom = (actualHeight.invoke(view) as Int) - clipBottom.getInt(view).coerceAtLeast(0)
@@ -150,7 +162,7 @@ internal class GlassNotificationCards(
             result
         }
 
-        // Composite the lens at the row's content boundary, above its stock backdrop and below text.
+        // 通知行のコンテンツ境界で純正背景とテキストの間にレンズを合成する。
         ModernHook.deoptimize(drawChild)
         ModernHook.aroundMethod(drawChild) { chain ->
             val config = appearance()
@@ -158,7 +170,7 @@ internal class GlassNotificationCards(
             val canvas = chain.args[0] as Canvas
             val child = chain.args[1] as View
             if (!unlocked() || lockScreenVisible() || !config.notifications || config.strength <= 0 || !canvas.isHardwareAccelerated ||
-                !notification.isInstance(owner) || onKeyguard.getBoolean(owner) ||
+                !notification.isInstance(owner) || isOnKeyguard(onKeyguard, owner) ||
                 child.visibility != View.VISIBLE || contentView.invoke(owner) !== child) {
                 return@aroundMethod chain.proceed()
             }
@@ -213,7 +225,7 @@ internal class GlassNotificationCards(
     }
 
     fun backdropChanged() {
-        // The live texture is drawn by the row, above its separate background display list.
+        // 背景とは別に通知行がライブテクスチャを重ねて描画する。
         for (background in seen.keys) {
             if (background.isShown) (background.parent as? View)?.postInvalidateOnAnimation()
         }

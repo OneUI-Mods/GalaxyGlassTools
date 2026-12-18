@@ -23,9 +23,19 @@ import androidx.annotation.RequiresApi
 import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal fun findBlurCropMethod(blurType: Class<*>): Method? {
+    val methods = blurType.declaredMethods.filter { it.returnType == Void.TYPE }
+    fun unique(vararg parameters: Class<*>) =
+        methods.singleOrNull { it.parameterTypes.contentEquals(parameters) }
+
+    return unique(Rect::class.java, Bitmap::class.java)
+        ?: unique(Integer.TYPE, Bitmap::class.java, Rect::class.java)
+}
 
 /** フォルダの開閉時に切り替わる背景を装飾する。 */
 @RequiresApi(33)
@@ -61,9 +71,9 @@ internal class GlassFolderBackdrop(
 
     private val popup = folderType("OpenPopupFolderContainer")
     private val full = folderType("OpenFullFolderContainer")
-    private val stroke = folderType("StrokeBackground")
+    private val stroke = runCatching { folderType("StrokeBackground") }.getOrNull()
     private val blur = folderType("BlurBackground", "OpenFolderBlurBackground")
-    private val popupRadius = runCatching { stroke.getDeclaredMethod("getRadius") }.getOrNull()
+    private val popupRadius = runCatching { stroke?.getDeclaredMethod("getRadius") }.getOrNull()
     private val fullTray = full.getMethod("getOpenFolderFRView")
     private val blurInfo = View::class.java.getDeclaredField("mBlurInfo").apply { isAccessible = true }
     private val getMode = blurInfo.type.getMethod("getBlurMode")
@@ -78,19 +88,26 @@ internal class GlassFolderBackdrop(
     init {
         val steadyHooks = mutableListOf<ModernHook.Handle>()
         try {
-            steadyHooks += ModernHook.hookAllConstructors(stroke, object : ModernHook.Callback() {
+            steadyHooks += ModernHook.hookAllConstructors(stroke ?: popup, object : ModernHook.Callback() {
                 override fun afterHookedMethod(param: ModernHook.Param) {
-                    if (!param.hasThrowable()) safely("popup") { watchStroke(param.thisObject as View) }
+                    if (!param.hasThrowable()) safely("popup") {
+                        val view = param.thisObject as View
+                        if (stroke != null) watchStroke(view) else watchPopupContainer(view)
+                    }
                 }
             })
-            val applyCrop = blur.declaredMethods.single {
-                it.returnType == Void.TYPE && it.parameterTypes.contentEquals(arrayOf(Rect::class.java, Bitmap::class.java))
-            }
-            steadyHooks += ModernHook.aroundMethod(applyCrop) { chain ->
-                val result = chain.proceed()
-                val parent = (chain.thisObject as View).parent as? ViewGroup
-                if (parent != null) child(parent, stroke)?.let { surfaces[it]?.invalidateSelf() }
-                result
+            findBlurCropMethod(blur)?.let { applyCrop ->
+                steadyHooks += ModernHook.aroundMethod(applyCrop) { chain ->
+                    val result = chain.proceed()
+                    val parent = (chain.thisObject as View).parent as? ViewGroup ?: return@aroundMethod result
+                    if (stroke != null) {
+                        child(parent, stroke)?.let { surfaces[it]?.invalidateSelf() }
+                    } else if (popup.isInstance(parent)) safely("popup") {
+                        stylePopupContainer(parent)
+                        surfaces[parent]?.invalidateSelf()
+                    }
+                    result
+                }
             }
             steadyHooks += ModernHook.hookAllConstructors(full, object : ModernHook.Callback() {
                 override fun afterHookedMethod(param: ModernHook.Param) {
@@ -131,7 +148,9 @@ internal class GlassFolderBackdrop(
 
     fun find(view: View) = safely("attach") {
         when {
-            popup.isInstance(view) && view is ViewGroup -> child(view, stroke)?.let(::watchStroke)
+            popup.isInstance(view) && view is ViewGroup -> {
+                if (stroke != null) child(view, stroke)?.let(::watchStroke) else watchPopupContainer(view)
+            }
             full.isInstance(view) -> watchFullFolder(view)
         }
     }
@@ -141,7 +160,7 @@ internal class GlassFolderBackdrop(
     fun close() {
         for ((view, listener) in attachments.toList()) {
             view.removeOnAttachStateChangeListener(listener)
-            if (listener is FullFolderWatch) listener.cancelPreDraw()
+            if (listener is FolderWatch) listener.cancelPreDraw()
         }
         attachments.clear()
         for ((view, plate) in surfaces.toList()) {
@@ -162,7 +181,8 @@ internal class GlassFolderBackdrop(
         for (view in attachments.keys.toList()) {
             if (!view.isAttachedToWindow) continue
             when {
-                stroke.isInstance(view) -> safely("popup") { styleStroke(view) }
+                stroke?.isInstance(view) == true -> safely("popup") { styleStroke(view) }
+                stroke == null && popup.isInstance(view) -> safely("popup") { stylePopupContainer(view) }
                 full.isInstance(view) -> safely("full") { styleFullFolder(view) }
             }
         }
@@ -239,7 +259,7 @@ internal class GlassFolderBackdrop(
     }
 
     private fun backgroundHost(target: View, folderTray: Class<*>): View? = when {
-        popup.isInstance(target) && target is ViewGroup -> child(target, stroke)
+        popup.isInstance(target) && target is ViewGroup -> if (stroke != null) child(target, stroke) else target
         folderTray.isInstance(target) && full.isInstance(target.parent) -> target
         else -> null
     }
@@ -302,36 +322,76 @@ internal class GlassFolderBackdrop(
         }
     }
 
-    private fun folderCorner(view: View): Float {
+    private fun folderCorner(view: View, popupContainer: Boolean = false): Float {
         val resources = view.resources
-        val radiusId = resources.getIdentifier("folder_bg_radius", "dimen", view.context.packageName)
-        return if (radiusId != 0) resources.getDimension(radiusId) else 24f * resources.displayMetrics.density
+        fun dimension(name: String): Float? {
+            val id = resources.getIdentifier(name, "dimen", view.context.packageName)
+            return if (id != 0) resources.getDimension(id) else null
+        }
+        if (popupContainer) dimension("folder_bg_radius_popup")?.let { return it }
+        return dimension("folder_bg_radius") ?: 24f * resources.displayMetrics.density
     }
 
-    private fun watchFullFolder(view: View) {
+    private fun watchPopupContainer(view: View) = watchFolder(view, "popup", ::stylePopupContainer)
+
+    // One UI 8.0 では色やブラーの子ビューが非表示または半透明になるため、親の背景を使う。
+    private fun stylePopupContainer(view: View) {
+        if (level() <= 0 || view !is ViewGroup) return
+        val blurView = child(view, blur)
+        val corner = popupOutlineCorner(view, blurView, Outline()).takeIf { it > 0f }
+            ?: folderCorner(view, popupContainer = true)
+        val stock = view.background
+        val plate = if (stock is Plate) {
+            stock.corner = corner
+            stock
+        } else {
+            surfaces[view]?.clearCrop()
+            val next = Plate(view, stock, corner, Role.POPUP, keepStock = true)
+            surfaces[view] = next
+            view.background = next
+            stock?.callback = next
+            next
+        }
+        plate.blurView = WeakReference(blurView)
+    }
+
+    private fun popupOutlineCorner(view: View, blurView: View?, outline: Outline): Float {
+        val radius = if (blurView != null) outlineCorner(blurView, outline) else 0f
+        return if (radius > 0f) radius else outlineCorner(view, outline)
+    }
+
+    private fun watchFullFolder(view: View) = watchFolder(view, "full", ::styleFullFolder)
+
+    private fun watchFolder(view: View, surface: String, style: (View) -> Unit) {
         if (view in attachments) return
-        val listener = FullFolderWatch()
+        val listener = FolderWatch(surface, style)
         attachments[view] = listener
         view.addOnAttachStateChangeListener(listener)
         if (view.isAttachedToWindow) listener.onViewAttachedToWindow(view)
     }
 
-    private inner class FullFolderWatch : View.OnAttachStateChangeListener {
+    private inner class FolderWatch(
+        private val surface: String,
+        private val style: (View) -> Unit,
+    ) : View.OnAttachStateChangeListener {
         private var preDraw: OneShotPreDrawListener? = null
 
         override fun onViewAttachedToWindow(view: View) {
             cancelPreDraw()
-            safely("full") { styleFullFolder(view) }
+            safely(surface) { style(view) }
             // 接続後にホームが背景を設定し直す場合に備え、初回描画の直前にも確認する。
             preDraw = OneShotPreDrawListener.add(view) {
                 preDraw = null
                 if (attachments[view] === this && view.isAttachedToWindow) {
-                    safely("full") { styleFullFolder(view) }
+                    safely(surface) { style(view) }
                 }
             }
         }
 
-        override fun onViewDetachedFromWindow(view: View) = cancelPreDraw()
+        override fun onViewDetachedFromWindow(view: View) {
+            cancelPreDraw()
+            surfaces[view]?.clearCrop()
+        }
 
         fun cancelPreDraw() {
             preDraw?.removeListener()
@@ -368,8 +428,10 @@ internal class GlassFolderBackdrop(
         }
     }
 
-    private inner class Plate(view: View, stock: Drawable?, var corner: Float, private val role: Role) :
-        DrawableWrapper(stock ?: ColorDrawable(Color.TRANSPARENT)) {
+    private inner class Plate(
+        view: View, stock: Drawable?, var corner: Float, private val role: Role,
+        private val keepStock: Boolean = false,
+    ) : DrawableWrapper(stock ?: ColorDrawable(Color.TRANSPARENT)) {
         // 描画用の透明な代替背景と、解除時に戻す元の背景を区別する。
         var original: Drawable? = stock
             set(value) {
@@ -422,7 +484,8 @@ internal class GlassFolderBackdrop(
         private fun drawGlass(canvas: Canvas, view: View, strength: Int) {
             // One UI 8 では初回レイアウト後に確定する角丸を描画時にも反映する。
             if (popupOutline != null) {
-                val latest = outlineCorner(view, popupOutline)
+                val latest = if (keepStock) popupOutlineCorner(view, blurView.get(), popupOutline)
+                    else outlineCorner(view, popupOutline)
                 if (latest > 0f) corner = latest
             }
             val rect = bounds
@@ -458,7 +521,7 @@ internal class GlassFolderBackdrop(
                 yCorner = radius
             }
 
-            if (role != Role.POPUP) {
+            if (role != Role.POPUP || keepStock) {
                 // 大フォルダのプレビューを含む元の描画を残す。
                 val stockOpacity = ((255 - strength * 0.92f) * opacity).roundToInt().coerceIn(0, 255)
                 drawStock(canvas, stockOpacity)

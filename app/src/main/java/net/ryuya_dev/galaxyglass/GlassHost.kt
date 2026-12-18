@@ -46,6 +46,7 @@ internal class GlassHost(
     @Volatile private var screenInteractive = false
     private var screenEventGeneration = 0
     private var quick: GlassQuickTiles? = null
+    private var legacyQuick: GlassLegacyQuickTiles? = null
     private var composePlatesUnavailable = false
     private var cards: GlassNotificationCards? = null
     private var popups: GlassNotificationPopups? = null
@@ -99,7 +100,8 @@ internal class GlassHost(
         shadeLight.clear()
         val retire = listOf<() -> Unit>(
             { popups?.close() }, { systemSurfaces?.close() }, { edgeSettings?.close() }, { dock?.close() },
-            { cards?.close() }, { quick?.close() }, { volume?.close() }, { volumePlugin?.close() },
+            { cards?.close() }, { quick?.close() }, { legacyQuick?.close() },
+            { volume?.close() }, { volumePlugin?.close() },
             { lockScreenState?.close() }, { panelBackdrop?.clear() },
         ) + cleanup.asReversed()
         for (action in retire) {
@@ -197,6 +199,7 @@ internal class GlassHost(
                     if (Build.VERSION.SDK_INT >= 33) panelBackdrop?.clear()
                 }
                 if (Build.VERSION.SDK_INT >= 33) {
+                    legacyQuick?.refresh()
                     cards?.refresh()
                     popups?.refresh()
                     volume?.refresh()
@@ -335,7 +338,7 @@ internal class GlassHost(
                 shadeLight.clear()
                 panelBackdrop?.clear()
             }
-            update(GlassAppearance.QUICK, next.quick, quick != null) {
+            update(GlassAppearance.QUICK, next.quick, quick != null || legacyQuick != null) {
                 installQuickSurfaces()
             }
             update(GlassAppearance.NOTIFICATIONS, next.notifications, cards != null) {
@@ -362,9 +365,8 @@ internal class GlassHost(
             update(GlassAppearance.SYSTEM_SURFACES, next.systemSurfaces, systemSurfaces != null) {
                 installSystemSurfaces()
             }
-            if (quick == null && GlassAppearance.QUICK !in unavailable && !composePlatesUnavailable) {
-                runCatching { installQuickSurfaces() }.onFailure {
-                    composePlatesUnavailable = true
+            if (quick == null && legacyQuick == null && GlassAppearance.QUICK !in unavailable && !composePlatesUnavailable) {
+                runCatching { installQuickSurfaces(allowLegacyFallback = false) }.onFailure {
                     HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${it.javaClass.simpleName}")
                 }
             }
@@ -417,7 +419,7 @@ internal class GlassHost(
             { if (appearance.lockScreen) appearance.strength else 0 }, ::lockScreenVisible,
             { unlocked }, ::refreshPopupUnlock, { screenInteractive }, material,
             { panelBackdrop }, !systemSurfacesOnly,
-            { quick?.refresh() },
+            ::refreshQuickSurfaces,
             { markDrawn(GlassAppearance.SYSTEM_SURFACES) },
             { markDrawn(GlassAppearance.LOCK_SCREEN) },
             ::reportSurface,
@@ -425,20 +427,40 @@ internal class GlassHost(
     }
 
     @RequiresApi(33)
-    private fun installQuickSurfaces() {
-        quick = GlassQuickTiles(loader, app.resources, { if (appearance.quick) appearance.strength else 0 },
-            { if (appearance.systemSurfaces && systemSurfaces?.allowsEditorGlass() == true) appearance.strength else 0 },
-            { if (appearance.volume) appearance.strength else 0 },
-            ::isNight, { unlocked }, { shadeLight.pointer }, material, app.resources.displayMetrics.density,
-            { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) },
-            { markDrawn(GlassAppearance.SYSTEM_SURFACES) },
-            { markDrawn(GlassAppearance.VOLUME) }, ::reportSurface, reconnectQuickDraws)
+    private fun installQuickSurfaces(allowLegacyFallback: Boolean = true) {
+        val strength = { if (appearance.quick) appearance.strength else 0 }
+        if (!composePlatesUnavailable) {
+            try {
+                quick = GlassQuickTiles(loader, app.resources, strength,
+                    { if (appearance.systemSurfaces && systemSurfaces?.allowsEditorGlass() == true) appearance.strength else 0 },
+                    { if (appearance.volume) appearance.strength else 0 },
+                    ::isNight, { unlocked }, { shadeLight.pointer }, material, app.resources.displayMetrics.density,
+                    { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) },
+                    { markDrawn(GlassAppearance.SYSTEM_SURFACES) },
+                    { markDrawn(GlassAppearance.VOLUME) }, ::reportSurface, reconnectQuickDraws)
+                reconnectQuickDraws = null
+                return
+            } catch (error: Throwable) {
+                if (error !is Exception && error !is LinkageError) throw error
+                composePlatesUnavailable = true
+                HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${error.javaClass.simpleName}")
+            }
+        }
         reconnectQuickDraws = null
+        if (!allowLegacyFallback) return
+        legacyQuick = GlassLegacyQuickTiles(loader, strength, ::isNight, { unlocked }, { shadeLight.pointer },
+            material, { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) })
+    }
+
+    @RequiresApi(33)
+    private fun refreshQuickSurfaces() {
+        quick?.refresh()
+        legacyQuick?.refresh()
     }
 
     @RequiresApi(33)
     private fun refreshSurfaces() {
-        quick?.refresh()
+        refreshQuickSurfaces()
         cards?.refresh()
         popups?.refresh()
         notificationShade?.refresh()
@@ -494,7 +516,7 @@ internal class GlassHost(
 
     @RequiresApi(33)
     private fun refreshPanelSurfaces(backdropOnly: Boolean = false) {
-        if (appearance.quick || appearance.systemSurfaces) quick?.refresh()
+        if (appearance.quick || appearance.systemSurfaces) refreshQuickSurfaces()
         if (appearance.notifications) {
             if (backdropOnly) cards?.backdropChanged() else cards?.refresh()
         }

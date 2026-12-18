@@ -5,13 +5,18 @@ import android.graphics.Outline
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.DrawableWrapper
 import android.os.Handler
+import android.os.PowerManager
 import android.view.View
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.lang.reflect.Field
 import java.util.WeakHashMap
 import java.util.concurrent.Executor
 import kotlin.math.min
+
+internal fun resolveScreenOnField(type: Class<*>): Field? =
+    runCatching { type.getField("mIsScreenOn") }.getOrNull()
 
 @RequiresApi(33)
 internal class GlassNotificationPopups(
@@ -150,7 +155,7 @@ internal class GlassNotificationPopups(
     private fun installBrief(loader: ClassLoader) {
         val type = Class.forName("com.android.systemui.edgelighting.effect.view.MorphView", false, loader)
         val rootLayout = type.getField("mToastRootLayout")
-        val screenOn = type.getField("mIsScreenOn")
+        val screenOn = resolveScreenOnField(type)
         val show = type.getMethod("show")
         val setAlpha = type.getMethod("setAlpha", Float::class.javaPrimitiveType)
 
@@ -168,7 +173,10 @@ internal class GlassNotificationPopups(
             handles += ModernHook.aroundMethod(show) { chain ->
                 val result = chain.proceed()
                 val view = chain.thisObject as View
-                if (screenOn.getBoolean(view)) {
+                val interactive = if (screenOn != null) screenOn.getBoolean(view) else runCatching {
+                    view.context.getSystemService(PowerManager::class.java)?.isInteractive == true
+                }.getOrDefault(false)
+                if (interactive) {
                     refreshUnlock()
                     val root = rootLayout.get(view) as? View
                     if (root != null) {
