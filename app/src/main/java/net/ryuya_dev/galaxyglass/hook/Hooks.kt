@@ -1,12 +1,13 @@
 package net.ryuya_dev.galaxyglass.hook
 
 import net.ryuya_dev.galaxyglass.GlassHookDispatch
+import net.ryuya_dev.galaxyglass.ModernHook
 import net.ryuya_dev.galaxyglass.compat.compatibleName
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.util.concurrent.atomic.AtomicLong
 
-/** Hooks belong to the currently attached API 102 framework instance. */
+/** 現在接続している API 102 のフレームワークにフックを登録する。 */
 object Hooks {
     @Volatile private var framework: XposedInterface? = null
     private val ids = AtomicLong()
@@ -30,7 +31,7 @@ object Hooks {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .setId("galaxy-${ids.incrementAndGet()}")
                 .intercept { chain -> GlassHookDispatch.invoke(chain) { callback.intercept(chain) } }
-        )
+        ).also { ModernHook.recordHook(method) }
 
     @JvmStatic
     fun hookAllMethods(
@@ -66,6 +67,8 @@ object Hooks {
 
     @JvmStatic
     fun deoptimize(method: Executable) {
+        // 既に試行したメソッドでも成功件数は 0 になるため、再試行や例外送出は行わない。
+        if (ModernHook.deoptimizeInSession(method) != null) return
         check(api().deoptimize(method)) { "Could not deoptimize $method" }
     }
 

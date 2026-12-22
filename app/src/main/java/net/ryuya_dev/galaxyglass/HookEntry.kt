@@ -14,6 +14,7 @@ import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import android.os.UserManager
 import android.util.Log
+import dev.ryuya.xposedkit.AutoDeoptSession
 import net.ryuya_dev.galaxyglass.GlassTargets.CAPTURE
 import net.ryuya_dev.galaxyglass.GlassTargets.CAPTURE_SETTING
 import net.ryuya_dev.galaxyglass.GlassTargets.HOSTS
@@ -134,13 +135,19 @@ class HookEntry : XposedModule() {
         }
     }
 
+    /** 退避を拒否した場合は稼働中のセッションを残し、状態の保存に成功した時点で解析を止める。 */
+    private fun stopForHotReload(save: () -> Unit): Boolean = GlassHookDispatch.stop {
+        save()
+        ModernHook.retireDeoptSession()
+    }
+
     override fun onHotReloading(param: HotReloadingParam): Boolean =
         MainThreadReload.run(main) handOff@{
             val applicationHost = applicationGlass
             val application = applicationGlassApp
             if (applicationHost != null && application != null) {
                 if (!applicationHost.canRetire()) return@handOff false
-                if (!GlassHookDispatch.stop {
+                if (!stopForHotReload {
                         param.setSavedInstanceState(arrayOf(application, application.classLoader,
                             applicationHost.stateForReload(), 0L, true))
                     }) return@handOff false
@@ -152,7 +159,7 @@ class HookEntry : XposedModule() {
             val pendingApp = pendingApplicationGlassApp
             if (pendingApp != null) {
                 val savedIme = pendingApplicationIme.get()
-                if (!GlassHookDispatch.stop {
+                if (!stopForHotReload {
                         param.setSavedInstanceState(
                             arrayOf(pendingApp, pendingApp.classLoader, null, 0L, true, savedIme),
                         )
@@ -171,7 +178,7 @@ class HookEntry : XposedModule() {
             val helper = appearanceHost
             if (app == null || loader == null || (host == null && helper == null)) {
                 val state = reconnectState ?: return@handOff false
-                if (!GlassHookDispatch.stop { param.setSavedInstanceState(state) })
+                if (!stopForHotReload { param.setSavedInstanceState(state) })
                     return@handOff false
                 reconnectState = null
                 DexSymbols.cancelPendingPreparation()
@@ -180,7 +187,7 @@ class HookEntry : XposedModule() {
             if (host?.readyForHotReload() == false || helper?.idleForHotReload() == false)
                 return@handOff false
             if (helper != null && Build.VERSION.SDK_INT < 33) return@handOff false
-            if (!GlassHookDispatch.stop {
+            if (!stopForHotReload {
                     val state = if (Build.VERSION.SDK_INT >= 33 && helper != null) helper.stateForReload()
                         else host?.exportState()
                     param.setSavedInstanceState(arrayOf(app, loader, state, guardDeadline))
@@ -282,6 +289,24 @@ class HookEntry : XposedModule() {
             (packageName == LAUNCHER && (name == LAUNCHER ||
                 (name == "$LAUNCHER:cocktailsettings" && GlassTargets.supportsFullHomeGlass())))
 
+    private inline fun startHost(
+        app: Application,
+        loader: ClassLoader,
+        feature: String,
+        close: () -> Unit,
+        start: (AutoDeoptSession) -> Unit,
+    ) {
+        try {
+            val session = ModernHook.beginDeoptSession(loader, feature)
+            start(session)
+            session.scheduleCallGraph(app)
+        } catch (error: Throwable) {
+            ModernHook.retireDeoptSession()
+            close()
+            throw error
+        }
+    }
+
     private fun installAppearanceHost(
         app: Application,
         loader: ClassLoader,
@@ -296,11 +321,16 @@ class HookEntry : XposedModule() {
             briefOnly = brief,
             systemSurfacesOnly = app.packageName == SYSTEM_UI && process != SYSTEM_UI && !brief,
             homeEdgeOnly = process == "$LAUNCHER:cocktailsettings", dockContract = dockContract)
-        try {
-            host.start(state, ready)
-        } catch (error: Throwable) {
+        startHost(app, loader, feature = "glass_$process", close = {
             if (Build.VERSION.SDK_INT >= 33) host.close()
-            throw error
+        }) { session ->
+            // ホームなどでは初回設定の反映時にフックを登録する。開始時に対象がなければその時点で解析する。
+            var waitingForHooks = false
+            host.start(state) {
+                if (waitingForHooks) session.scheduleCallGraph(app)
+                ready?.invoke()
+            }
+            waitingForHooks = session.recordedMethodCount == 0
         }
         appearanceHost = host
         hostApp = app
@@ -310,11 +340,8 @@ class HookEntry : XposedModule() {
     private fun installCapture(app: Application, loader: ClassLoader, state: Any?) {
         GlassHookDispatch.track()
         val host = GlassCaptureHost(app, loader)
-        try {
+        startHost(app, loader, feature = "glass_capture_$process", close = host::close) {
             host.start(state)
-        } catch (error: Throwable) {
-            host.close()
-            throw error
         }
         capture = host
         hostApp = app
@@ -365,11 +392,8 @@ class HookEntry : XposedModule() {
         GlassHookDispatch.track()
         val preferences = getRemotePreferences(ApplicationGlassConfig.REMOTE)
         val host = ApplicationGlassHost(app, preferences, process)
-        try {
+        startHost(app, app.classLoader, feature = "glass_app_${app.packageName}", close = host::close) {
             host.start(activity, previous)
-        } catch (error: Throwable) {
-            host.close()
-            throw error
         }
         applicationGlass = host
         applicationGlassApp = app

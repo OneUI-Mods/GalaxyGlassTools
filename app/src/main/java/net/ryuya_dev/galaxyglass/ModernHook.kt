@@ -1,15 +1,19 @@
 package net.ryuya_dev.galaxyglass
 
 import android.util.Log
+import dev.ryuya.xposedkit.AutoDeoptSession
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import net.ryuya_dev.galaxyglass.compat.compatibleDeclaredMethod
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
+import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicReference
 
 /** API 102 のフックチェーンを扱うプロジェクト共通のアダプター。 */
 object ModernHook {
     @Volatile private var module: XposedModule? = null
+    private val activeSession = AtomicReference<AutoDeoptSession?>()
 
     @JvmStatic
     fun attach(value: XposedModule) {
@@ -17,6 +21,32 @@ object ModernHook {
         module = value
         net.ryuya_dev.galaxyglass.compat.DexKitNative.configure(value.moduleApplicationInfo)
     }
+
+    internal fun beginDeoptSession(loader: ClassLoader, feature: String): AutoDeoptSession {
+        val module = requireModule()
+        val session = AutoDeoptSession(
+            module = module,
+            loader = loader,
+            moduleInfo = module.moduleApplicationInfo,
+            moduleVersion = BuildConfig.VERSION_CODE,
+            feature = feature,
+            logTag = "GalaxyGlassTools",
+        )
+        activeSession.getAndSet(session)?.retire()
+        return session
+    }
+
+    internal fun retireDeoptSession() {
+        activeSession.getAndSet(null)?.retire()
+    }
+
+    internal fun recordHook(executable: Executable) {
+        if (executable is Method) activeSession.get()?.record(executable)
+    }
+
+    /** 両方のフック経路で試行済みの集合を共有する。セッションがない場合だけ null を返す。 */
+    internal fun deoptimizeInSession(executable: Executable): Int? =
+        activeSession.get()?.deoptimizeSync(listOf(executable))
 
     @JvmStatic fun apiVersion(): Int = requireModule().apiVersion
 
@@ -65,6 +95,7 @@ object ModernHook {
                         param.resultOrThrow()
                     }
                 }
+        recordHook(executable)
         return Handle { handle.unhook() }
     }
 
@@ -79,6 +110,7 @@ object ModernHook {
                 .hook(executable)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept { chain -> GlassHookDispatch.invoke(chain) { around.run(chain) } }
+        recordHook(executable)
         return Handle { handle.unhook() }
     }
 
@@ -102,7 +134,10 @@ object ModernHook {
     }
 
     @JvmStatic
-    fun deoptimize(executable: Executable): Boolean = requireModule().deoptimize(executable)
+    fun deoptimize(executable: Executable): Boolean {
+        val count = deoptimizeInSession(executable) ?: return requireModule().deoptimize(executable)
+        return count > 0
+    }
 
     @JvmStatic
     fun log(message: String) {
