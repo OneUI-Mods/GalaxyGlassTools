@@ -103,8 +103,8 @@ object FrameworkServiceConnection {
                         } catch (_: PackageManager.NameNotFoundException) {
                             return@obsoleteScopedPackages true
                         }
-                    // 無効化済みまたはシステムアプリ（旧広範スコープ対象）のみを自動整理し、ユーザー追加のサードパーティは残す。
-                    !info.enabled || ApplicationGlassTargets.includes(info)
+                    // Google Play ストアなどを一括追加から除外しても、有効な間は手動選択を解除しない。
+                    ApplicationGlassTargets.shouldPruneScopedPackage(info)
                 }
             if (obsolete.isNotEmpty()) {
                 service.removeScope(obsolete)

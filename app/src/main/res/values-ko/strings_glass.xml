@@ -40,6 +40,7 @@
     <string name="own_license">앱 라이선스 (MIT)</string>
     <string name="license_unavailable">라이선스 정보를 불러오지 못했습니다.</string>
     <string name="glass_system_app_scope_request">모든 시스템 앱을 적용 범위에 추가</string>
+    <string name="glass_system_app_scope_note">Google Play 스토어, Google Play 서비스 등은 일괄 추가 대상에서 제외됩니다. 필요한 경우 Xposed 관리자에서 직접 선택할 수 있습니다.</string>
     <string name="glass_system_app_scope_count">화면이 있는 시스템 앱 %2$d개 중 %1$d개가 범위에 포함됨</string>
     <string name="glass_system_app_scope_pending">Xposed 관리자에서 적용 범위 추가를 허용하세요.</string>
     <string name="glass_system_app_scope_approved">범위를 업데이트했습니다(%2$d개 중 %1$d개). 앱을 다시 열면 적용됩니다.</string>

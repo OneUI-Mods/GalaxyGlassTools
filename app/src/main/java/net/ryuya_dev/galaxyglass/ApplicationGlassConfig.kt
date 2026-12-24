@@ -38,6 +38,14 @@ internal object ApplicationGlassTargets {
     const val PACKAGE_INSTALLER = "com.google.android.packageinstaller"
     private const val UNINSTALL_LAUNCH = "com.android.packageinstaller.v2.ui.UninstallLaunch"
 
+    /** 一括追加からは除外するが、Vector などで手動選択した場合は通常どおりガラス効果を適用する。 */
+    private val AUTO_SCOPE_EXCLUDED_PACKAGES = setOf(
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.google.android.apps.walletnfcrel",
+    )
+
     @Suppress("DEPRECATION")
     fun isUninstallConfirmation(packageName: String, activity: String, action: String?): Boolean =
         packageName == PACKAGE_INSTALLER && activity == UNINSTALL_LAUNCH &&
@@ -49,6 +57,23 @@ internal object ApplicationGlassTargets {
         enabled && flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 &&
             flags and ApplicationInfo.FLAG_HAS_CODE != 0 &&
             packageName != "android" && packageName != BuildConfig.APPLICATION_ID && packageName !in GlassTargets.HOSTS
+
+    /** ランチャーや明示リストから集めた候補を一括追加してよいか判定する。 */
+    fun includesInAutoScope(app: ApplicationInfo): Boolean =
+        includesInAutoScope(app.packageName, app.flags, app.enabled)
+
+    fun includesInAutoScope(packageName: String, flags: Int, enabled: Boolean): Boolean =
+        packageName !in AUTO_SCOPE_EXCLUDED_PACKAGES && includes(packageName, flags, enabled)
+
+    /**
+     * 一括追加の対象と専用ホストを除いた既存スコープについて、自動整理の要否を判定する。
+     * 一括追加から除外した Google Play ストアなどは、有効な間は手動選択を保持する。
+     */
+    fun shouldPruneScopedPackage(app: ApplicationInfo): Boolean =
+        shouldPruneScopedPackage(app.packageName, app.flags, app.enabled)
+
+    fun shouldPruneScopedPackage(packageName: String, flags: Int, enabled: Boolean): Boolean =
+        !enabled || includesInAutoScope(packageName, flags, enabled)
 
     fun hasUiActivity(name: String): Boolean = name != "android.app.AppDetailsActivity"
 
@@ -87,7 +112,7 @@ internal object ApplicationGlassTargets {
         "com.sec.android.app.myfiles",
     )
 
-    /** ランチャーから起動可能なシステムアプリと明示システムUIアプリのみを対象パッケージとして返す。 */
+    /** ランチャーから起動できるアプリと明示リストから、一括追加するシステムアプリを返す。 */
     fun packages(pm: PackageManager): List<String> {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val launcherPackages =
@@ -103,7 +128,7 @@ internal object ApplicationGlassTargets {
                     } catch (_: PackageManager.NameNotFoundException) {
                         null
                     }
-                info != null && includes(info)
+                info != null && includesInAutoScope(info)
             }
             .sorted()
     }

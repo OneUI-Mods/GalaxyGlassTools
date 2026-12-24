@@ -25,7 +25,9 @@ The dock checks its own method signatures, so it can work even when other Home e
 
 Glass effects apply to standard toolbars, tabs, search bars, navigation, cards, dialogs, popups, and bottom sheets. The share sheet, Samsung Keyboard backgrounds and suggestions, and the preinstalled Chrome toolbar have dedicated rendering support. The SystemUI scope includes DeX title bars.
 
-When you add system apps in bulk, Galaxy Glass Tools skips system daemons without a user interface. For a work profile, add that profile's system apps to the Vector scope separately.
+Bulk selection skips system daemons without a user interface and some Google apps, including the Google Play Store and Google Play services. To apply glass effects to these Google apps, select them manually in Vector.
+
+For a work profile, add that profile's system apps to the Vector scope separately.
 
 Authentication screens, protected windows, and the keyboard during password entry retain their native appearance.
 

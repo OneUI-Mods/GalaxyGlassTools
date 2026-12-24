@@ -40,6 +40,7 @@
     <string name="own_license">應用程式授權（MIT）</string>
     <string name="license_unavailable">無法載入授權資訊。</string>
     <string name="glass_system_app_scope_request">將所有系統應用程式加入作用範圍</string>
+    <string name="glass_system_app_scope_note">Google Play 商店、Google Play 服務等應用程式不會一併加入作用範圍。如有需要，可在 Xposed 管理程式中手動選取。</string>
     <string name="glass_system_app_scope_count">有畫面的系統應用程式：%1$d / %2$d 已加入</string>
     <string name="glass_system_app_scope_pending">請在 Xposed 管理程式中核准作用範圍要求。</string>
     <string name="glass_system_app_scope_approved">已更新作用範圍（%1$d / %2$d）。重新開啟應用程式即可載入。</string>

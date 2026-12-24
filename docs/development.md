@@ -12,7 +12,11 @@ The release APK bundles the Android 17 DexKit profiles as `assets/oneui-dexkit-p
 
 ## Application scope
 
-SystemUI, One UI Home, and Samsung Capture use dedicated adapters in the owner profile. API 102 dynamic scope includes system packages with Activities and the supported Samsung keyboard service. It includes updated system apps. For managed profiles, the common adapter requires a separate per-profile scope in Vector and waits for the profile to unlock. Hook processes read appearance settings from the framework's remote preferences.
+SystemUI, One UI Home, and Samsung Capture use dedicated adapters in the owner profile. API 102 bulk scope requests cover launchable system apps (including updated ones) and explicitly listed UI packages such as Samsung Keyboard.
+
+Bulk requests skip headless system daemons, the Google Play Store, Google Play services, Google Services Framework, and Google Wallet. Users can select the four Google packages manually in Vector. Scope cleanup preserves those selections while the packages are installed and enabled. The hook still uses `ApplicationGlassTargets.includes()`.
+
+For managed profiles, the common adapter requires a separate per-profile scope in Vector and waits for the profile to unlock. Hook processes read appearance settings from the framework's remote preferences.
 
 The first Activity or the supported IME service initializes the common renderer. The Activity class loader is checked when it first appears, including components in isolated APK splits. The native traversal works in batches and continues into child controls. System bar drawing clips out surfaces already styled by the common renderer and covers the caption inset when Android supplies one. The WindowManager Shell layouts cover the separate DeX headers.
 
