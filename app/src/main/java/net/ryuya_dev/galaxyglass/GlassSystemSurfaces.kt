@@ -132,8 +132,8 @@ internal class GlassSystemSurfaces(
     }
 
     fun stateForReload(): Array<Any> = arrayOf(
-        scopes.entries.map { (view, scope) -> arrayOf(WeakReference(view), scope.spec.name) }.toTypedArray(),
-        windows.values.toTypedArray(),
+        scopes.snapshotPairs().map { (view, scope) -> arrayOf(WeakReference(view), scope.spec.name) }.toTypedArray(),
+        windows.snapshotValues().toTypedArray(),
     )
 
     fun reconnect(saved: Any?) {
@@ -156,7 +156,7 @@ internal class GlassSystemSurfaces(
         transparency = null
         runCatching { tips?.close() }
         runCatching { hiddenPipMenu?.close() }
-        for ((view, scope) in scopes.toList()) {
+        for ((view, scope) in scopes.snapshotPairs()) {
             runCatching {
                 view.removeOnAttachStateChangeListener(scope)
                 scope.onViewDetachedFromWindow(view)
@@ -171,12 +171,12 @@ internal class GlassSystemSurfaces(
 
     fun refresh() {
         tips?.refresh()
-        scopes.values.toList().forEach { it.refresh() }
+        scopes.snapshotValues().forEach { it.refresh() }
     }
 
     fun backdropChanged() {
-        refracting.keys.toList().forEach(View::invalidate)
-        notificationPlates.keys.toList().filter(View::isShown).forEach(View::invalidate)
+        refracting.snapshotKeys().forEach(View::invalidate)
+        notificationPlates.snapshotKeys().filter(View::isShown).forEach(View::invalidate)
     }
 
     fun allowsEditorGlass(): Boolean = !reduceTransparency && unlocked() && screenOn()
@@ -394,7 +394,7 @@ internal class GlassSystemSurfaces(
             return
         }
         val decor = window?.peekDecorView() ?: return
-        val attached = scopes.values.filter {
+        val attached = scopes.snapshotValues().filter {
             it.spec.dialog && it.view.get()?.let { root -> root.isAttachedToWindow && root.rootView === decor } == true
         }
         if (attached.isEmpty()) return
@@ -513,7 +513,7 @@ internal class GlassSystemSurfaces(
                     }
                 }
                 pipProgress?.updateVisibility()
-                effects.keys.forEach { pipControls?.refreshArtwork(it) }
+                effects.snapshotKeys().forEach { pipControls?.refreshArtwork(it) }
             }
             return true
         }
@@ -605,7 +605,7 @@ internal class GlassSystemSurfaces(
                     if (blur.apply(window, level)) onSurface(spec.name, GlassSurfaceStage.NATIVE_BLUR)
                 } else blur.restore()
             }
-            effects.keys.toList().filterNot(kept::contains).forEach { release(it) }
+            effects.snapshotKeys().filterNot(kept::contains).forEach { release(it) }
         }
 
         private fun apply(
@@ -640,7 +640,7 @@ internal class GlassSystemSurfaces(
         }
 
         private fun restore() {
-            effects.keys.toList().forEach { release(it) }
+            effects.snapshotKeys().forEach { release(it) }
             blur.restore()
         }
 

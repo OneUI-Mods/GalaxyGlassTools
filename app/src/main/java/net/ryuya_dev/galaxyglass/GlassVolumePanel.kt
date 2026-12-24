@@ -232,7 +232,7 @@ internal class GlassVolumePanel(
         panel.stop()
     }
 
-    fun idleForHotReload() = panels.keys.none(Dialog::isShowing)
+    fun idleForHotReload() = panels.snapshotKeys().none(Dialog::isShowing)
 
     fun close() {
         retired = true
@@ -240,16 +240,16 @@ internal class GlassVolumePanel(
             transparency?.let { app.contentResolver.unregisterContentObserver(it) }
         } finally {
             transparency = null
-            panels.keys.toList().forEach(::stop)
+            panels.snapshotKeys().forEach(::stop)
         }
     }
 
     fun refresh() {
         if (active != null && currentStrength() <= 0) backdrop.clear()
-        panels.values.toList().forEach { panel -> safely { panel.update() } }
+        panels.snapshotValues().forEach { panel -> safely { panel.update() } }
     }
 
-    private fun invalidatePanels() = panels.values.forEach { it.invalidate() }
+    private fun invalidatePanels() = panels.snapshotValues().forEach { it.invalidate() }
 
     private fun currentStrength() = if (reduceTransparency) 0 else strength()
 

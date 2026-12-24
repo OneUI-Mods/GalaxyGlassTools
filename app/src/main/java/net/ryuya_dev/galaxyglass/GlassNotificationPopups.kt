@@ -76,7 +76,7 @@ internal class GlassNotificationPopups(
     fun close() {
         shownBrief = null
         clearBrief()
-        for (view in detailed.keys.toList()) releaseDetailed(view)
+        for (view in detailed.snapshotKeys()) releaseDetailed(view)
     }
 
     fun refresh() {
@@ -90,7 +90,7 @@ internal class GlassNotificationPopups(
             return
         }
         if (!enabled()) {
-            val active = detailed.keys.toList()
+            val active = detailed.snapshotKeys()
             active.forEach(::releaseDetailed)
             active.forEach(View::postInvalidateOnAnimation)
         } else {
@@ -101,7 +101,7 @@ internal class GlassNotificationPopups(
     private fun enabled(): Boolean = appearance().let { it.notifications && it.strength > 0 }
 
     private fun refreshDetailed() {
-        detailed.keys.forEach(View::postInvalidateOnAnimation)
+        detailed.snapshotKeys().forEach(View::postInvalidateOnAnimation)
     }
 
     private fun refreshBrief() {

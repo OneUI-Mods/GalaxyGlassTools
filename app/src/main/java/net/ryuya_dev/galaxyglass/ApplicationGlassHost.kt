@@ -106,22 +106,22 @@ internal class ApplicationGlassHost(
             config = ApplicationGlassConfig.read(prefs)
             if (config.strength > 0) material.tint = config.tint
             updateWindows()
-            views.values.toList().forEach { it.invalidate() }
+            views.snapshotValues().forEach { it.invalidate() }
         }
     }
 
     fun canRetire(): Boolean = inputMethod.get()?.isInputViewShown != true &&
-        views.values.none { it.isOpenUninstallPrompt() }
+        views.snapshotValues().none { it.isOpenUninstallPrompt() }
 
     fun stateForReload(): Array<Any?> = arrayOf(
         resumed,
         inputMethod,
         composeRenderers.map { (loader, renderer) -> arrayOf(loader, renderer.stateForReload()) }.toTypedArray(),
-        views.values.map(WindowBinding::stateForReload).toTypedArray(),
+        views.snapshotValues().map(WindowBinding::stateForReload).toTypedArray(),
         guardStarted,
         blocked,
         healthyDeadline,
-        inflatedPlates.map { (view, radius) -> arrayOf(WeakReference(view), radius) }.toTypedArray(),
+        inflatedPlates.snapshotPairs().map { (view, radius) -> arrayOf(WeakReference(view), radius) }.toTypedArray(),
     )
 
     fun close() {
@@ -136,7 +136,7 @@ internal class ApplicationGlassHost(
         for (action in cleanup) runCatching(action).onFailure {
             HookEntry.log("GLASS_APP_RETIRE ${app.packageName} ${it.javaClass.simpleName}")
         }
-        for (binding in views.values.toList()) runCatching(binding::stop).onFailure {
+        for (binding in views.snapshotValues()) runCatching(binding::stop).onFailure {
             HookEntry.log("GLASS_APP_WINDOW_RETIRE ${it.javaClass.simpleName}")
         }
         views.clear()
@@ -170,7 +170,7 @@ internal class ApplicationGlassHost(
                 if (retired) return
                 if (intent.action == Intent.ACTION_SCREEN_OFF) {
                     interactive = false
-                    views.values.toList().forEach { it.restore() }
+                    views.snapshotValues().forEach { it.restore() }
                     composeRenderers.values.forEach(ApplicationComposeChrome::refresh)
                 } else updateWindows()
             }
@@ -300,7 +300,7 @@ internal class ApplicationGlassHost(
                 val result = chain.proceed()
                 if (main.looper.isCurrentThread && chain.thisObject === inputMethod.get()) safely {
                     updateWindows()
-                    views.values.forEach { it.invalidate() }
+                    views.snapshotValues().forEach { it.invalidate() }
                 }
                 result
             }
@@ -433,7 +433,7 @@ internal class ApplicationGlassHost(
 
     private fun updateWindows() = safely {
         updateInteractive()
-        views.values.toList().forEach { it.refresh() }
+        views.snapshotValues().forEach { it.refresh() }
         composeRenderers.values.forEach(ApplicationComposeChrome::refresh)
     }
 
@@ -618,7 +618,7 @@ internal class ApplicationGlassHost(
                 return
             }
             if (rescanPosted) return
-            plates.entries.toList().forEach { (view, plate) ->
+            plates.snapshotPairs().forEach { (view, plate) ->
                 if (!view.isAttachedToWindow || view.rootView !== root || !view.isShown) unbind(view, plate)
                 else if (plate.overlay) plate.setBounds(0, 0, view.width, view.height)
             }
@@ -790,7 +790,7 @@ internal class ApplicationGlassHost(
         }
 
         fun invalidate() {
-            plates.values.toList().forEach(Drawable::invalidateSelf)
+            plates.snapshotValues().forEach(Drawable::invalidateSelf)
             barPlate?.invalidateSelf()
         }
 
@@ -809,7 +809,7 @@ internal class ApplicationGlassHost(
             scanAgain = false
             rescanPosted = false
             pending.clear()
-            plates.entries.toList().forEach { (view, plate) -> unbind(view, plate) }
+            plates.snapshotPairs().forEach { (view, plate) -> unbind(view, plate) }
             root.get()?.let(::removeSystemBars)
         }
 
@@ -891,7 +891,7 @@ internal class ApplicationGlassHost(
                 rootToScreen.reset()
                 root.transformMatrixToGlobal(rootToScreen)
                 if (!rootToScreen.invert(screenToRoot)) return
-                for ((view, plate) in plates) {
+                for ((view, plate) in plates.snapshotPairs()) {
                     if (!view.isShown || (!plate.overlay && view.background !== plate) ||
                         !view.getLocalVisibleRect(visible)) continue
                     plateToScreen.reset()

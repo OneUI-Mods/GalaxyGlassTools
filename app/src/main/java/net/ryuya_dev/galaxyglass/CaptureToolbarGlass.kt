@@ -146,12 +146,12 @@ internal class CaptureToolbarGlass(private val runtime: GlassCaptureRuntime) {
 
     private fun refresh() {
         if (closed) return
-        plates.entries.toList().forEach { (view, effect) ->
+        plates.snapshotPairs().forEach { (view, effect) ->
             update(view, effect)
             effect.invalidateSelf()
         }
-        screenshotPlates.keys.toList().forEach(View::invalidate)
-        guideParts.entries.toList().forEach { (view, guide) -> guide.refresh(view) }
+        screenshotPlates.snapshotKeys().forEach(View::invalidate)
+        guideParts.snapshotPairs().forEach { (view, guide) -> guide.refresh(view) }
     }
 
     private fun bindGuide(root: View, layout: String) {
@@ -290,8 +290,10 @@ internal class CaptureToolbarGlass(private val runtime: GlassCaptureRuntime) {
     }
 
     fun exportState(): Array<Any> = buildList<Any> {
-        for ((view, binding) in bindings) add(arrayOf(WeakReference(view), binding.layout, binding.corner, null))
-        for ((view, guide) in guideParts) add(guide.export(view))
+        for ((view, binding) in bindings.snapshotPairs()) {
+            add(arrayOf(WeakReference(view), binding.layout, binding.corner, null))
+        }
+        for ((view, guide) in guideParts.snapshotPairs()) add(guide.export(view))
     }.toTypedArray()
 
     fun importState(state: Any?) {
@@ -315,9 +317,9 @@ internal class CaptureToolbarGlass(private val runtime: GlassCaptureRuntime) {
         main.removeCallbacksAndMessages(null)
         observer?.let { runCatching { runtime.context.contentResolver.unregisterContentObserver(it) } }
         observer = null
-        for ((view, binding) in bindings.entries.toList()) binding.close(view)
-        for ((view, guide) in guideParts.entries.toList()) guide.close(view)
-        for (view in screenshotPlates.keys.toList()) view.invalidate()
+        for ((view, binding) in bindings.snapshotPairs()) binding.close(view)
+        for ((view, guide) in guideParts.snapshotPairs()) guide.close(view)
+        for (view in screenshotPlates.snapshotKeys()) view.invalidate()
         bindings.clear()
         plates.clear()
         guideParts.clear()

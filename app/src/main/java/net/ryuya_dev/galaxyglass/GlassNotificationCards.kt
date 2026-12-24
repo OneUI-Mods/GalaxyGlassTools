@@ -216,8 +216,8 @@ internal class GlassNotificationCards(
     }
 
     fun close() {
-        softened.keys.toList().forEach(::restore)
-        for (view in seen.keys.toList()) {
+        softened.snapshotKeys().forEach(::restore)
+        for (view in seen.snapshotKeys()) {
             view.invalidate()
             (view.parent as? View)?.invalidate()
         }
@@ -226,7 +226,7 @@ internal class GlassNotificationCards(
 
     fun backdropChanged() {
         // 背景とは別に通知行がライブテクスチャを重ねて描画する。
-        for (background in seen.keys) {
+        for (background in seen.snapshotKeys()) {
             if (background.isShown) (background.parent as? View)?.postInvalidateOnAnimation()
         }
     }
@@ -234,9 +234,9 @@ internal class GlassNotificationCards(
     fun refresh() {
         val config = appearance()
         if ((!config.notifications && !config.lockScreen) || config.strength == 0) {
-            softened.keys.toList().forEach(::restore)
+            softened.snapshotKeys().forEach(::restore)
         }
-        seen.keys.filter(View::isShown).forEach { background ->
+        seen.snapshotKeys().filter(View::isShown).forEach { background ->
             background.postInvalidateOnAnimation()
             (background.parent as? View)?.postInvalidateOnAnimation()
         }

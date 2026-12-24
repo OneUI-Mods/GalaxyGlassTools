@@ -224,12 +224,11 @@ internal class ApplicationComposeChrome(
     }
 
     fun refresh() {
-        val iterator = nodes.keys.iterator()
-        while (iterator.hasNext()) {
+        for (node in nodes.snapshotKeys()) {
             try {
-                invalidate.invoke(null, iterator.next())
+                invalidate.invoke(null, node)
             } catch (_: ReflectiveOperationException) {
-                iterator.remove()
+                nodes.remove(node)
             }
         }
     }

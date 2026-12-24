@@ -47,7 +47,7 @@ internal class CompactGlassDock(
     }.getOrNull()
     private var failed = false
     private val wallpaperMonitor: GlassDockWallpaperMonitor = GlassDockWallpaperMonitor(loader, main) { scale ->
-        for (dock in holders.values) dock.onWallpaperScaleChanged(scale)
+        for (dock in holders.snapshotValues()) dock.onWallpaperScaleChanged(scale)
     }
 
     fun watch(view: ViewGroup) {
@@ -60,22 +60,22 @@ internal class CompactGlassDock(
 
     fun close() {
         wallpaperMonitor.close()
-        for ((view, dock) in holders.toList()) {
+        for ((view, dock) in holders.snapshotPairs()) {
             view.removeOnAttachStateChangeListener(dock.attachment)
             dock.stop()
         }
         holders.clear()
     }
 
-    fun refresh() = holders.values.toList().forEach { it.refresh() }
+    fun refresh() = holders.snapshotValues().forEach { it.refresh() }
 
-    fun wallpaperChanged() = holders.values.toList().forEach { it.wallpaperChanged() }
+    fun wallpaperChanged() = holders.snapshotValues().forEach { it.wallpaperChanged() }
 
-    fun clearBackdrops() = holders.values.toList().forEach { it.clearBackdrop() }
+    fun clearBackdrops() = holders.snapshotValues().forEach { it.clearBackdrop() }
 
-    fun stopTransition() = holders.values.toList().forEach { it.stopTransition() }
+    fun stopTransition() = holders.snapshotValues().forEach { it.stopTransition() }
 
-    fun followTransition() = holders.values.toList().forEach { it.followTransition() }
+    fun followTransition() = holders.snapshotValues().forEach { it.followTransition() }
 
     private inner class Dock(view: ViewGroup) {
         private val host = WeakReference(view)

@@ -32,9 +32,9 @@ internal class GlassSamsungTips(
     private val attachments = WeakHashMap<ImageView, View.OnAttachStateChangeListener>()
 
     fun close() {
-        attachments.forEach { (view, listener) -> view.removeOnAttachStateChangeListener(listener) }
+        attachments.snapshotPairs().forEach { (view, listener) -> view.removeOnAttachStateChangeListener(listener) }
         attachments.clear()
-        parts.forEach { (view, part) -> part.restore(view) }
+        parts.snapshotPairs().forEach { (view, part) -> part.restore(view) }
         parts.clear()
     }
     private var reported = false
@@ -71,7 +71,7 @@ internal class GlassSamsungTips(
     }
 
     fun refresh() {
-        for ((view, part) in parts.entries.toList()) {
+        for ((view, part) in parts.snapshotPairs()) {
             if (strength() <= 0) part.restore(view) else part.reapply(view)
         }
     }

@@ -246,14 +246,25 @@ internal class GlassHost(
 
     private fun lockScreenVisible() = lockScreenState?.visible == true
 
+    private fun safely(stage: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Exception) {
+            HookEntry.log("GLASS_HOST $stage ${error.javaClass.simpleName}")
+        }
+    }
+
     @RequiresApi(33)
     private fun trackHomeActivity() {
         val screen = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                when (intent.action) {
-                    Intent.ACTION_SCREEN_OFF -> dock?.clearDockBackdrops()
-                    Intent.ACTION_USER_PRESENT -> dock?.refresh()
-                    Intent.ACTION_WALLPAPER_CHANGED -> dock?.wallpaperChanged()
+                safely("home_screen") {
+                    when (intent.action) {
+                        Intent.ACTION_SCREEN_OFF -> dock?.clearDockBackdrops()
+                        Intent.ACTION_USER_PRESENT -> dock?.refresh()
+                        Intent.ACTION_WALLPAPER_CHANGED -> dock?.wallpaperChanged()
+                        else -> Unit
+                    }
                 }
             }
         }
@@ -274,28 +285,33 @@ internal class GlassHost(
                 if (!isHomeActivity(activity.javaClass.name)) return
                 homes[activity] = true
                 homeActivity = WeakReference(activity)
-                dock?.followDockTransition()
+                safely("home_started") { dock?.followDockTransition() }
             }
             override fun onActivityResumed(activity: Activity) {
                 if (!isHomeActivity(activity.javaClass.name)) return
                 homes[activity] = true
                 homeActivity = WeakReference(activity)
-                dock?.find(activity.window.decorView)
-                dock?.refresh()
+                safely("home_resumed") {
+                    activity.window?.decorView?.let { dock?.find(it) }
+                    dock?.refresh()
+                }
             }
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) {
                 if (activity !in homes) return
                 homes[activity] = false
-                if (true !in homes.values) dock?.stopDockTransition()
+                if (true !in homes.snapshotValues()) safely("home_stopped") { dock?.stopDockTransition() }
             }
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) {
                 if (homes.remove(activity) == null) return
+                val remaining = homes.snapshotPairs()
                 if (homeActivity.get() === activity) {
-                    homeActivity = WeakReference(homes.entries.firstOrNull { it.value }?.key ?: homes.keys.firstOrNull())
+                    homeActivity = WeakReference(
+                        remaining.firstOrNull { it.second }?.first ?: remaining.firstOrNull()?.first,
+                    )
                 }
-                if (homes.isEmpty()) dock?.clearDockBackdrops()
+                if (remaining.isEmpty()) safely("home_destroyed") { dock?.clearDockBackdrops() }
             }
         }
         app.registerActivityLifecycleCallbacks(lifecycle)

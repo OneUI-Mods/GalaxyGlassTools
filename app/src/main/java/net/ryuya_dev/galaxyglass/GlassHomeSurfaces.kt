@@ -80,10 +80,10 @@ internal class GlassHomeSurfaces(
     }
 
     fun refresh() {
-        dock.refresh()
-        folderIcons?.refresh()
-        folderBackdrop?.refresh()
-        controls.refresh()
+        safely { dock.refresh() }
+        safely { folderIcons?.refresh() }
+        safely { folderBackdrop?.refresh() }
+        safely { controls.refresh() }
     }
 
     fun wallpaperChanged() = dock.wallpaperChanged()

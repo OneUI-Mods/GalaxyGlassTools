@@ -650,12 +650,11 @@ internal class GlassQuickTiles(
 
     fun refresh() {
         val invalidate = invalidateDraw ?: return
-        val iterator = drawNodes.keys.iterator()
-        while (iterator.hasNext()) {
+        for (node in drawNodes.snapshotKeys()) {
             try {
-                invalidate.invoke(null, iterator.next())
+                invalidate.invoke(null, node)
             } catch (_: ReflectiveOperationException) {
-                iterator.remove()
+                drawNodes.remove(node)
             }
         }
     }

@@ -158,12 +158,12 @@ internal class GlassFolderBackdrop(
     fun idleForHotReload() = active.isEmpty()
 
     fun close() {
-        for ((view, listener) in attachments.toList()) {
+        for ((view, listener) in attachments.snapshotPairs()) {
             view.removeOnAttachStateChangeListener(listener)
             if (listener is FolderWatch) listener.cancelPreDraw()
         }
         attachments.clear()
-        for ((view, plate) in surfaces.toList()) {
+        for ((view, plate) in surfaces.snapshotPairs()) {
             plate.clearCrop()
             if (view.background === plate) view.background = plate.original
             if (view is ImageView && view.drawable === plate) view.setImageDrawable(plate.original)
@@ -173,12 +173,12 @@ internal class GlassFolderBackdrop(
     }
 
     fun refresh() {
-        surfaces.values.toList().forEach {
+        surfaces.snapshotValues().forEach {
             if (level() <= 0) it.clearCrop()
             it.invalidateSelf()
         }
         if (level() <= 0) return
-        for (view in attachments.keys.toList()) {
+        for (view in attachments.snapshotKeys()) {
             if (!view.isAttachedToWindow) continue
             when {
                 stroke?.isInstance(view) == true -> safely("popup") { styleStroke(view) }

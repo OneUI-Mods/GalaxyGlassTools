@@ -106,7 +106,7 @@ internal class GlassLegacyQuickTiles(
     fun refresh() {
         if (retired) return
         if (level() <= 0) reported = false
-        for ((view, plate) in plates) {
+        for ((view, plate) in plates.snapshotPairs()) {
             if (view.background === plate) view.postInvalidateOnAnimation()
         }
     }
@@ -119,7 +119,7 @@ internal class GlassLegacyQuickTiles(
             }
         }
         handles.clear()
-        plates.keys.toList().forEach { updateView(it, ::restore) }
+        plates.snapshotKeys().forEach { updateView(it, ::restore) }
     }
 
     private inner class QuickPlate(view: View, val stock: Drawable) : DrawableWrapper(stock) {

@@ -718,7 +718,7 @@ internal class GlassLauncherControls(
         }
     }
 
-    fun stateForReload(): Array<Array<Any>> = views.map { (view, binding) ->
+    fun stateForReload(): Array<Array<Any>> = views.snapshotPairs().map { (view, binding) ->
         arrayOf<Any>(WeakReference(view), binding.role.name)
     }.toTypedArray()
 
@@ -736,17 +736,17 @@ internal class GlassLauncherControls(
     fun close() {
         retired = true
         main.removeCallbacksAndMessages(null)
-        for ((view, binding) in views.toList()) {
+        for ((view, binding) in views.snapshotPairs()) {
             view.removeOnAttachStateChangeListener(binding)
             binding.onViewDetachedFromWindow(view)
         }
         views.clear()
-        for ((view, binding) in optionScreens.toList()) {
+        for ((view, binding) in optionScreens.snapshotPairs()) {
             view.removeOnAttachStateChangeListener(binding)
             binding.onViewDetachedFromWindow(view)
         }
         optionScreens.clear()
-        for ((view, watch) in pageActions.toList()) {
+        for ((view, watch) in pageActions.snapshotPairs()) {
             view.removeOnLayoutChangeListener(watch.layout)
             watch.preDraw.removeListener()
         }
@@ -756,7 +756,7 @@ internal class GlassLauncherControls(
 
     fun refresh() {
         tips?.refresh()
-        views.values.toList().forEach(Binding::refresh)
+        views.snapshotValues().forEach(Binding::refresh)
     }
 
     private fun refresh(view: View, role: Role) {
@@ -931,7 +931,7 @@ internal class GlassLauncherControls(
         }
 
         private fun restoreMenu(host: View) {
-            menuLabels?.forEach { (label, gravity) ->
+            menuLabels?.snapshotPairs()?.forEach { (label, gravity) ->
                 label.maxLines = 1
                 label.gravity = gravity
             }
