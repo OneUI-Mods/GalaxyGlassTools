@@ -19,9 +19,11 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.RequiresApi
+import dev.ryuya.xposedkit.HookTransaction
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import java.util.concurrent.ThreadPoolExecutor
 
 /** 割り当てられたホストプロセスの描画処理を開始する。 */
 internal class GlassHost(
@@ -35,6 +37,7 @@ internal class GlassHost(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = BackgroundExecutors.serial("OneUiGlassConfig")
+    private var captureWorker: ThreadPoolExecutor? = null
     private val systemUi = app.packageName == "com.android.systemui"
     private val material = GlassMaterial(app.resources.displayMetrics.density)
     private val keyguard = app.getSystemService(KeyguardManager::class.java)
@@ -58,7 +61,7 @@ internal class GlassHost(
     private var lockScreenState: GlassLockScreenState? = null
     private var dock: GlassHomeSurfaces? = null
     private var edgeSettings: GlassLauncherControls? = null
-    private val cleanup = ArrayList<() -> Unit>()
+    private val cleanup = HookTransaction { HookEntry.log("GLASS_HELPER_RETIRE ${it.javaClass.simpleName}") }
     private var configured = false
     private var configurationAttempts = 0
     private var onReady: (() -> Unit)? = null
@@ -83,7 +86,8 @@ internal class GlassHost(
     private val surfaceStages = mutableMapOf<String, GlassSurfaceStage>()
 
     fun idleForHotReload(): Boolean = configured && !retired &&
-        worker.activeCount == 0 && worker.queue.isEmpty() && popups?.idleForHotReload() != false &&
+        isExecutorIdle(worker) && captureWorker?.let(::isExecutorIdle) != false &&
+        panelBackdrop?.idleForHotReload() != false && popups?.idleForHotReload() != false &&
         dock?.idleForHotReload() != false && volume?.idleForHotReload() != false && !drawScheduled
 
     @RequiresApi(33)
@@ -103,12 +107,14 @@ internal class GlassHost(
             { cards?.close() }, { quick?.close() }, { legacyQuick?.close() },
             { volume?.close() }, { volumePlugin?.close() },
             { lockScreenState?.close() }, { panelBackdrop?.clear() },
-        ) + cleanup.asReversed()
+        )
         for (action in retire) {
             runCatching(action).onFailure { HookEntry.log("GLASS_HELPER_RETIRE ${it.javaClass.simpleName}") }
         }
-        cleanup.clear()
+        cleanup.releaseAll()
         worker.shutdownNow()
+        captureWorker?.shutdownNow()
+        captureWorker = null
     }
 
     fun start(previous: Array<*>? = null, ready: (() -> Unit)? = null) {
@@ -156,7 +162,7 @@ internal class GlassHost(
                 override fun onLowMemory() = Unit
             }
             app.registerComponentCallbacks(component)
-            cleanup += { app.unregisterComponentCallbacks(component) }
+            cleanup.addCleanup { app.unregisterComponentCallbacks(component) }
             unlocked = keyguard?.isKeyguardLocked == false
             if (systemUi) {
                 if (!briefOnly && !systemSurfacesOnly) {
@@ -174,7 +180,7 @@ internal class GlassHost(
                 override fun onChange(selfChange: Boolean) = read()
             }
             app.contentResolver.registerContentObserver(uri, false, settings)
-            cleanup += { app.contentResolver.unregisterContentObserver(settings) }
+            cleanup.addCleanup { app.contentResolver.unregisterContentObserver(settings) }
             val previousAppearance = previous?.getOrNull(6) as? Bundle
             if (previousAppearance != null && Build.VERSION.SDK_INT >= 33) {
                 refreshPopupUnlock()
@@ -213,7 +219,7 @@ internal class GlassHost(
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }, Context.RECEIVER_NOT_EXPORTED)
-        cleanup += { app.unregisterReceiver(screen) }
+        cleanup.addCleanup { app.unregisterReceiver(screen) }
         val generation = screenEventGeneration
         worker.execute {
             // 画面点灯中に実行中の SystemUI に読み込まれる場合がある。
@@ -256,7 +262,7 @@ internal class GlassHost(
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_WALLPAPER_CHANGED)
         }, Context.RECEIVER_NOT_EXPORTED)
-        cleanup += { app.unregisterReceiver(screen) }
+        cleanup.addCleanup { app.unregisterReceiver(screen) }
         // 再生成中に前のホームが破棄されても、新しいホームの描画は維持する。
         val homes = WeakHashMap<Activity, Boolean>()
         homeActivity.get()?.let { homes[it] = true }
@@ -293,7 +299,7 @@ internal class GlassHost(
             }
         }
         app.registerActivityLifecycleCallbacks(lifecycle)
-        cleanup += { app.unregisterActivityLifecycleCallbacks(lifecycle) }
+        cleanup.addCleanup { app.unregisterActivityLifecycleCallbacks(lifecycle) }
     }
 
     private fun read() {
@@ -484,9 +490,10 @@ internal class GlassHost(
 
     @RequiresApi(33)
     private fun installPanelBackdrop() {
-        if (panelBackdrop != null) return
+        if (retired || panelBackdrop != null) return
         val density = app.resources.displayMetrics.density
         val captureWorker = BackgroundExecutors.serial("OneUiGlassShadeCapture")
+        this.captureWorker = captureWorker
         val backdrop = GlassPanelBackdrop(
             main, captureWorker, density, { refreshPanelSurfaces(backdropOnly = true) }, live = true,
         )
@@ -601,6 +608,9 @@ internal class GlassHost(
             "com.sec.android.app.launcher.Launcher",
             "com.sec.android.app.launcher.activities.LauncherActivity",
         )
+
+        internal fun isExecutorIdle(executor: ThreadPoolExecutor): Boolean =
+            executor.activeCount == 0 && executor.queue.isEmpty()
 
         internal fun isHomeActivity(name: String): Boolean = name in HOME_ACTIVITY_NAMES
     }

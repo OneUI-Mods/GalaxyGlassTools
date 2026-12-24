@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxyglass
 
 import android.util.Log
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.HookTransaction
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import net.ryuya_dev.galaxyglass.compat.compatibleDeclaredMethod
 import io.github.libxposed.api.XposedInterface
@@ -116,15 +117,18 @@ object ModernHook {
 
     @JvmStatic
     fun hookAllConstructors(owner: Class<*>, callback: Callback): List<Handle> {
-        val installed = mutableListOf<Handle>()
+        val transaction = HookTransaction()
         try {
-            for (constructor in owner.declaredConstructors) {
+            val installed = owner.declaredConstructors.map { constructor ->
                 constructor.isAccessible = true
-                installed += hookMethod(constructor, callback)
+                val handle = hookMethod(constructor, callback)
+                transaction.addCleanup { handle.unhook() }
+                handle
             }
+            transaction.commit()
             return installed
         } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
+            transaction.rollback()
             when (error) {
                 is RuntimeException -> throw error
                 is Error -> throw error

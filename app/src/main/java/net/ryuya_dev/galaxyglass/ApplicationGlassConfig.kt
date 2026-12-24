@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import dev.ryuya.xposedkit.ProcessGuards
 
 /** スコープ内のアプリとは外観設定だけを共有する。 */
 internal data class ApplicationGlassConfig(val strength: Int, val tint: Int) {
@@ -53,8 +54,13 @@ internal object ApplicationGlassTargets {
     )
 
     fun allowsProcess(packageName: String, processName: String, isolated: Boolean = false): Boolean =
-        !isolated && processName != "system" && processName != "system_server" &&
-            !(packageName == GOOGLE_PLAY_SERVICES && processName in GMS_NON_UI_PROCESSES)
+        ProcessGuards.isEligibleAppProcess(
+            packageName = packageName,
+            processName = processName,
+            isFirstPackage = true,
+            excludedProcesses = if (packageName == GOOGLE_PLAY_SERVICES) GMS_NON_UI_PROCESSES else emptySet(),
+            isolated = isolated,
+        )
 
     fun riskyScopedPackages(scoped: Collection<String>): List<String> =
         scoped.filter { it in AUTO_SCOPE_EXCLUDED_PACKAGES }.distinct().sorted()

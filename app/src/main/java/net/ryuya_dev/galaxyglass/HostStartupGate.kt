@@ -7,20 +7,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
-import android.os.UserManager
+import dev.ryuya.xposedkit.CancelHandle
+import dev.ryuya.xposedkit.UnlockGate
 import java.lang.ref.WeakReference
 
 /** 初回のロック解除まで暗号化された設定の読み取りとモジュールの探索処理を待つ。 */
 internal object HostStartupGate {
-    fun unlocked(context: Context): Boolean =
-        context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+    fun unlocked(context: Context): Boolean = UnlockGate.isUnlocked(context)
 
-    fun whenUnlocked(app: Application, ready: (Activity?) -> Unit): () -> Unit {
+    fun whenUnlocked(app: Application, ready: (Activity?) -> Unit): CancelHandle {
+        if (app.packageName != GlassTargets.LAUNCHER) return UnlockGate.whenUnlocked(app) { ready(null) }
         if (unlocked(app)) {
             ready(null)
-            return {}
+            return CancelHandle.NO_OP
         }
-        val tracksHome = app.packageName == GlassTargets.LAUNCHER
         var home = WeakReference<Activity>(null)
         val lifecycle =
             object : Application.ActivityLifecycleCallbacks {
@@ -44,8 +44,8 @@ internal object HostStartupGate {
 
                 override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             }
-        val cancel =
-            UnlockStartup(
+        val waiting =
+            UnlockGate.run(
                 isUnlocked = { unlocked(app) },
                 subscribe = { check ->
                     // アプリの接続処理後に外側のコンテキストが変わっても、登録時と同じ参照で解除する。
@@ -56,30 +56,32 @@ internal object HostStartupGate {
                                 if (intent.action == Intent.ACTION_USER_UNLOCKED) check()
                             }
                         }
-                    if (tracksHome) app.registerActivityLifecycleCallbacks(lifecycle)
+                    app.registerActivityLifecycleCallbacks(lifecycle)
                     try {
                         receiverContext.registerReceiver(
                             receiver,
                             IntentFilter(Intent.ACTION_USER_UNLOCKED),
                             Context.RECEIVER_NOT_EXPORTED,
                         )
-                    } catch (error: RuntimeException) {
-                        if (tracksHome) runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
+                    } catch (error: Throwable) {
+                        runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
+                        home.clear()
                         throw error
                     }
-                    val removeListener: () -> Unit = {
+                    // 通常の解除通知でも onUnlocked より先に呼ばれるので、ホームの参照はここでは残す。
+                    CancelHandle {
                         runCatching { receiverContext.unregisterReceiver(receiver) }
-                        if (tracksHome) runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
+                        runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
                     }
-                    removeListener
                 },
-            ).run {
-                val activity = home.get()?.takeUnless { it.isDestroyed }
-                home.clear()
-                ready(activity)
-            }
-        return {
-            cancel()
+                onUnlocked = {
+                    val activity = home.get()?.takeUnless { it.isDestroyed }
+                    home.clear()
+                    ready(activity)
+                },
+            )
+        return CancelHandle {
+            waiting.cancel()
             home.clear()
         }
     }

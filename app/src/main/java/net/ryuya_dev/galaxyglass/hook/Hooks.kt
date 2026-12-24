@@ -1,5 +1,6 @@
 package net.ryuya_dev.galaxyglass.hook
 
+import dev.ryuya.xposedkit.HookTransaction
 import net.ryuya_dev.galaxyglass.GlassHookDispatch
 import net.ryuya_dev.galaxyglass.ModernHook
 import net.ryuya_dev.galaxyglass.compat.compatibleName
@@ -38,29 +39,30 @@ object Hooks {
         type: Class<*>,
         name: String?,
         callback: HookCallback,
-    ): MutableSet<HookCallback.Unhook> {
-        val installed = linkedSetOf<HookCallback.Unhook>()
-        try {
-            for (method in type.declaredMethods) if (method.compatibleName() == name)
-                installed += hook(method, callback)
-            return installed
-        } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
-            throw error
-        }
-    }
+    ): MutableSet<HookCallback.Unhook> =
+        hookAll(type.declaredMethods.asSequence().filter { it.compatibleName() == name }, callback)
 
     @JvmStatic
     fun hookAllConstructors(
         type: Class<*>,
         callback: HookCallback,
+    ): MutableSet<HookCallback.Unhook> = hookAll(type.declaredConstructors.asSequence(), callback)
+
+    private fun hookAll(
+        members: Sequence<Executable>,
+        callback: HookCallback,
     ): MutableSet<HookCallback.Unhook> {
-        val installed = linkedSetOf<HookCallback.Unhook>()
+        val transaction = HookTransaction()
         try {
-            for (constructor in type.declaredConstructors) installed += hook(constructor, callback)
+            val installed = members.mapTo(linkedSetOf()) { member ->
+                val handle = hook(member, callback)
+                transaction.addCleanup { handle.unhook() }
+                handle
+            }
+            transaction.commit()
             return installed
         } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
+            transaction.rollback()
             throw error
         }
     }

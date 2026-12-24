@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxyglass
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -53,13 +54,17 @@ internal object GlassSettings {
         }.getOrNull()
     }
 
+    internal fun resolveHomeSetting(prefs: SharedPreferences, key: String): Boolean =
+        if (key == GlassAppearance.LOCK_SCREEN) GlassAppearance.lockScreenEnabled(prefs)
+        else prefs.getBoolean(key, false)
+
     fun snapshot(context: Context): Bundle {
         val prefs = context.getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean("enabled", true)
         val homeReady = prefs.getBoolean(HOME_IMPORTED, false)
         val captureReady = prefs.getBoolean(CAPTURE_IMPORTED, false)
         return Bundle().apply {
-            for (key in homeKeys) putBoolean(key, enabled && homeReady && prefs.getBoolean(key, false))
+            for (key in homeKeys) putBoolean(key, enabled && homeReady && resolveHomeSetting(prefs, key))
             putBoolean(GlassTargets.CAPTURE_SETTING, enabled && captureReady && prefs.getBoolean(GlassTargets.CAPTURE_SETTING, false))
             putInt(GlassAppearance.STRENGTH, prefs.getInt(GlassAppearance.STRENGTH, GlassAppearance.DEFAULT_STRENGTH).coerceIn(0, 100))
             putInt(GlassAppearance.TINT, GlassAppearance.tintPercent(prefs.getInt(GlassAppearance.TINT, GlassAppearance.DEFAULT_TINT)))

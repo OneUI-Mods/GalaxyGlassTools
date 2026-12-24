@@ -1,5 +1,7 @@
 package net.ryuya_dev.galaxyglass
 
+import dev.ryuya.xposedkit.CancelHandle
+import dev.ryuya.xposedkit.UnlockGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -10,19 +12,20 @@ class UnlockStartupTest {
     private var unsubscribeCount = 0
     private lateinit var notifyUnlock: () -> Unit
 
-    private fun start(): () -> Unit = UnlockStartup(
+    private fun start(): CancelHandle = UnlockGate.run(
         isUnlocked = { unlocked },
         subscribe = { check ->
             notifyUnlock = check
-            { unsubscribeCount++ }
+            CancelHandle { unsubscribeCount++ }
         },
-    ).run { readyCount++ }
+        onUnlocked = { readyCount++ },
+    )
 
     @Test
     fun cancellationUnsubscribesOnceAndIgnoresLateUnlock() {
-        val cancel = start()
-        cancel()
-        cancel()
+        val handle = start()
+        handle.cancel()
+        handle.cancel()
         assertEquals(1, unsubscribeCount)
         unlocked = true
         notifyUnlock()
@@ -32,10 +35,10 @@ class UnlockStartupTest {
 
     @Test
     fun cancellationAfterUnlockDoesNotUnsubscribeAgain() {
-        val cancel = start()
+        val handle = start()
         unlocked = true
         notifyUnlock()
-        cancel()
+        handle.cancel()
         notifyUnlock()
         assertEquals(1, readyCount)
         assertEquals(1, unsubscribeCount)
@@ -44,26 +47,26 @@ class UnlockStartupTest {
     @Test
     fun alreadyUnlockedRunsImmediatelyWithoutSubscribing() {
         unlocked = true
-        val cancel = start()
+        val handle = start()
         assertEquals(1, readyCount)
         assertFalse(::notifyUnlock.isInitialized)
-        cancel()
+        handle.cancel()
         assertEquals(1, readyCount)
         assertEquals(0, unsubscribeCount)
     }
 
     @Test
     fun synchronousUnlockDuringRegistrationDisposesReturnedSubscriptionOnce() {
-        val cancel = UnlockStartup(
+        val handle = UnlockGate.run(
             isUnlocked = { unlocked },
             subscribe = { check ->
                 unlocked = true
                 check()
-                val unsubscribe: () -> Unit = { unsubscribeCount++ }
-                unsubscribe
+                CancelHandle { unsubscribeCount++ }
             },
-        ).run { readyCount++ }
-        cancel()
+            onUnlocked = { readyCount++ },
+        )
+        handle.cancel()
         assertEquals(1, readyCount)
         assertEquals(1, unsubscribeCount)
     }

@@ -1,49 +1,20 @@
 package net.ryuya_dev.galaxyglass
 
+import dev.ryuya.xposedkit.HotReloadGate
 import io.github.libxposed.api.XposedInterface.Chain
-import java.util.concurrent.locks.ReentrantReadWriteLock
 
-/** Drains intercepted calls and Compose delegates before retiring a glass generation. */
+/** フックと Compose の描画処理が完了した世代だけを退避する。 */
 internal object GlassHookDispatch {
-    private val calls = ReentrantReadWriteLock()
-    @Volatile private var managed = false
-    @Volatile private var retired = false
-
-    fun track() { managed = true }
-
-    fun stop(save: () -> Unit): Boolean {
-        val write = calls.writeLock()
-        if (!write.tryLock()) return false
-        return try {
-            save()
-            retired = true
-            true
-        } finally {
-            write.unlock()
-        }
+    @PublishedApi
+    internal val gate = HotReloadGate { error ->
+        HookEntry.log("GLASS_HOT_RELOAD_RETIRE_ERROR ${error.javaClass.simpleName}")
     }
 
-    fun drawOrStock(stock: () -> Any?, draw: () -> Any?): Any? {
-        if (!managed) return draw()
-        if (retired) return stock()
-        val read = calls.readLock()
-        read.lock()
-        try {
-            return if (retired) stock() else draw()
-        } finally {
-            read.unlock()
-        }
-    }
+    fun track() = gate.track()
 
-    inline fun invoke(chain: Chain, action: () -> Any?): Any? {
-        if (!managed) return action()
-        if (retired) return chain.proceed()
-        val read = calls.readLock()
-        read.lock()
-        try {
-            return if (retired) chain.proceed() else action()
-        } finally {
-            read.unlock()
-        }
-    }
+    fun stop(save: () -> Unit): Boolean = gate.tryRetire(save)
+
+    fun drawOrStock(stock: () -> Any?, draw: () -> Any?): Any? = gate.runOrBypass(stock, draw)
+
+    inline fun invoke(chain: Chain, action: () -> Any?): Any? = gate.invoke(chain, action)
 }

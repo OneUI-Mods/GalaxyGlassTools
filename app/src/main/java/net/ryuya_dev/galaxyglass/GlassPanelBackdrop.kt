@@ -17,6 +17,7 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.min
 
 /** Shares one reduced-size source below the shade between its glass surfaces. */
@@ -96,6 +97,9 @@ internal class GlassPanelBackdrop(
     private val path = Path()
     private val displaySize = Point()
 
+    /** ワーカーの終了後も、メインスレッドがキャプチャ結果を受け取るまで退避しない。 */
+    fun idleForHotReload(): Boolean = !inFlight
+
     fun isDrawReady(): Boolean = source != null && mix > 0f && !lensUnavailable
 
     fun isDrawReadyFor(view: View): Boolean =
@@ -150,9 +154,13 @@ internal class GlassPanelBackdrop(
             return
         }
         inFlight = true
-        worker.execute {
-            val update = if (!session.active) Update.Unavailable() else readSource(capture, session)
-            main.post { complete(session, update) }
+        try {
+            worker.execute {
+                val update = if (!session.active) Update.Unavailable() else readSource(capture, session)
+                main.post { complete(session, update) }
+            }
+        } catch (_: RejectedExecutionException) {
+            inFlight = false
         }
     }
 
