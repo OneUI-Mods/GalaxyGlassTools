@@ -42,6 +42,12 @@
     <string name="glass_system_app_scope_approved">Scope approved (%1$d of %2$d). Reopen the apps to load glass.</string>
     <string name="glass_system_app_scope_disconnected">Waiting for the Xposed manager. Enable this module in the manager and reopen it.</string>
     <string name="glass_system_app_scope_failed">The scope request was not approved. You can try again or select apps in the Xposed manager.</string>
+    <string name="glass_risky_scope_warning_title">Possible impact on Play Integrity</string>
+    <string name="glass_risky_scope_warning_body">Including these apps in the scope may affect Play Integrity checks or how apps detect root or Zygisk.\n\n%1$s</string>
+    <string name="glass_risky_scope_remove_action">Remove from scope</string>
+    <string name="glass_risky_scope_keep_action">Keep using glass</string>
+    <string name="glass_risky_scope_removed">Removed the listed apps from the scope.</string>
+    <string name="glass_risky_scope_remove_failed">Couldn’t remove all listed apps from the scope. Please try again.</string>
     <string name="glass_settings_tab_appearance">Appearance</string>
     <string name="glass_settings_tab_targets">Targets</string>
     <string name="glass_settings_tab_management">Manage</string>

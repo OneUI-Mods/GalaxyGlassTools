@@ -38,9 +38,11 @@ class HookEntry : XposedModule() {
     private var applicationGlassApp: Application? = null
     // 初回Activity/IME起動待ちのシステムアプリもホットリロード引き継ぎ対象にし、拒否連発によるDEXリークを防ぐ。
     private var pendingApplicationGlassApp: Application? = null
+    private var pendingApplicationUnlockCancel: (() -> Unit)? = null
     private var pendingApplicationLifecycle: Application.ActivityLifecycleCallbacks? = null
     private var pendingApplicationIme: WeakReference<InputMethodService> = WeakReference(null)
     private var hostApp: Application? = null
+    private var pendingHostUnlockCancel: (() -> Unit)? = null
     private var hostLoader: ClassLoader? = null
     private var guardMark: Runnable? = null
     private var guardDeadline = 0L
@@ -60,7 +62,7 @@ class HookEntry : XposedModule() {
             if (!attachApplicationGlass(param)) detachUnused()
             return
         }
-        if (Process.myUid() / 100000 != 0) return detachUnused()
+        if (Process.isIsolated() || Process.myUid() / 100000 != 0) return detachUnused()
         val supported = when (target) {
             CAPTURE -> GlassTargets.supportsCaptureGlass()
             LAUNCHER -> GlassTargets.canCheckHomeGlass()
@@ -77,7 +79,7 @@ class HookEntry : XposedModule() {
         ModernHook.aroundMethod(attach) { chain ->
             val result = chain.proceed()
             val app = chain.thisObject as Application
-            if (app.packageName == target) HostStartupGate.whenUnlocked(app) { activity ->
+            if (app.packageName == target) whenHostUnlocked(app) { activity ->
                 runCatching {
                     if (!capture && !homeEdge && startMode != HostStartMode.DOCK_ONLY) DexSymbols.configure(app)
                     val guard = when {
@@ -135,9 +137,24 @@ class HookEntry : XposedModule() {
         }
     }
 
-    /** 退避を拒否した場合は稼働中のセッションを残し、状態の保存に成功した時点で解析を止める。 */
+    private fun whenHostUnlocked(app: Application, ready: (Activity?) -> Unit) {
+        var waiting = true
+        val cancel = HostStartupGate.whenUnlocked(app) { activity ->
+            waiting = false
+            pendingHostUnlockCancel = null
+            ready(activity)
+        }
+        // 解除済みの場合は登録中にコールバックが完了するため、取り消し処理を残さない。
+        if (waiting) pendingHostUnlockCancel = cancel
+    }
+
+    /** 退避を拒否した場合は待機も継続し、保存に成功した世代だけ待機と解析を止める。 */
     private fun stopForHotReload(save: () -> Unit): Boolean = GlassHookDispatch.stop {
         save()
+        pendingApplicationUnlockCancel?.invoke()
+        pendingApplicationUnlockCancel = null
+        pendingHostUnlockCancel?.invoke()
+        pendingHostUnlockCancel = null
         ModernHook.retireDeoptSession()
     }
 
@@ -361,7 +378,8 @@ class HookEntry : XposedModule() {
 
     /** このプロセスにフックを登録しない場合は false を返す。 */
     private fun attachApplicationGlass(param: PackageReadyParam): Boolean {
-        if (!GlassTargets.canCheckApplicationGlass() || process == "system" || process == "system_server" ||
+        if (!GlassTargets.canCheckApplicationGlass() ||
+            !ApplicationGlassTargets.allowsProcess(param.packageName, process, Process.isIsolated()) ||
             !ApplicationGlassTargets.includes(param.applicationInfo) || apiVersion < 102 ||
             frameworkProperties and XposedInterface.PROP_CAP_REMOTE == 0L) return false
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
@@ -428,10 +446,13 @@ class HookEntry : XposedModule() {
             pendingApplicationIme.clear()
         }
         fun start() {
-            if (waitingForUnlock || applicationGlass != null || adapterFailed || attempts >= 3) return
+            if (pendingApplicationGlassApp !== app || waitingForUnlock || applicationGlass != null ||
+                adapterFailed || attempts >= 3) return
             waitingForUnlock = true
             runCatching {
-                HostStartupGate.whenUnlocked(app) {
+                val cancel = HostStartupGate.whenUnlocked(app) {
+                    if (pendingApplicationGlassApp !== app) return@whenUnlocked
+                    pendingApplicationUnlockCancel = null
                     waitingForUnlock = false
                     attempts++
                     runCatching {
@@ -446,6 +467,7 @@ class HookEntry : XposedModule() {
                         log("GLASS_APP_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}")
                     }
                 }
+                if (waitingForUnlock) pendingApplicationUnlockCancel = cancel
             }.onFailure {
                 waitingForUnlock = false
                 attempts++

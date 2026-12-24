@@ -10,15 +10,15 @@ import android.os.Bundle
 import android.os.UserManager
 import java.lang.ref.WeakReference
 
-/** CE settings and module-owned discovery are unavailable before the first unlock. */
+/** 初回のロック解除まで暗号化された設定の読み取りとモジュールの探索処理を待つ。 */
 internal object HostStartupGate {
     fun unlocked(context: Context): Boolean =
         context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
 
-    fun whenUnlocked(app: Application, ready: (Activity?) -> Unit) {
+    fun whenUnlocked(app: Application, ready: (Activity?) -> Unit): () -> Unit {
         if (unlocked(app)) {
             ready(null)
-            return
+            return {}
         }
         val tracksHome = app.packageName == GlassTargets.LAUNCHER
         var home = WeakReference<Activity>(null)
@@ -44,10 +44,11 @@ internal object HostStartupGate {
 
                 override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
             }
-        UnlockStartup(
+        val cancel =
+            UnlockStartup(
                 isUnlocked = { unlocked(app) },
                 subscribe = { check ->
-                    // The Application's outer context can change after its attach hook returns.
+                    // アプリの接続処理後に外側のコンテキストが変わっても、登録時と同じ参照で解除する。
                     val receiverContext = app.createDeviceProtectedStorageContext()
                     val receiver =
                         object : BroadcastReceiver() {
@@ -63,19 +64,23 @@ internal object HostStartupGate {
                             Context.RECEIVER_NOT_EXPORTED,
                         )
                     } catch (error: RuntimeException) {
-                        if (tracksHome) app.unregisterActivityLifecycleCallbacks(lifecycle)
+                        if (tracksHome) runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
                         throw error
                     }
                     val removeListener: () -> Unit = {
-                        receiverContext.unregisterReceiver(receiver)
-                        if (tracksHome) app.unregisterActivityLifecycleCallbacks(lifecycle)
+                        runCatching { receiverContext.unregisterReceiver(receiver) }
+                        if (tracksHome) runCatching { app.unregisterActivityLifecycleCallbacks(lifecycle) }
                     }
                     removeListener
                 },
-            )
-            .run {
-                ready(home.get()?.takeUnless { it.isDestroyed })
+            ).run {
+                val activity = home.get()?.takeUnless { it.isDestroyed }
                 home.clear()
+                ready(activity)
             }
+        return {
+            cancel()
+            home.clear()
+        }
     }
 }

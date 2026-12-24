@@ -17,6 +17,64 @@ class ApplicationGlassTargetsTest {
     )
 
     @Test
+    fun skipsIsolatedSystemAndNonUiPlayServicesProcesses() {
+        val chrome = "com.android.chrome"
+        val playServices = "com.google.android.gms"
+        assertFalse(ApplicationGlassTargets.allowsProcess(chrome, "$chrome:sandboxed_process0", isolated = true))
+        assertFalse(ApplicationGlassTargets.allowsProcess(chrome, "system"))
+        assertFalse(ApplicationGlassTargets.allowsProcess(chrome, "system_server"))
+        for (process in listOf("$playServices:unstable", "$playServices.persistent", "$playServices:snet")) {
+            assertFalse(process, ApplicationGlassTargets.allowsProcess(playServices, process))
+            assertTrue(process, ApplicationGlassTargets.allowsProcess("example.app", process))
+        }
+        for (name in listOf("example.app", chrome, playServices, "com.android.vending")) {
+            assertTrue(name, ApplicationGlassTargets.allowsProcess(name, name))
+        }
+        assertTrue(ApplicationGlassTargets.allowsProcess(playServices, "$playServices:ui"))
+    }
+
+    @Test
+    fun listsOnlyRiskyPackagesOnceInSortedOrder() {
+        val scoped = manuallyScopedGoogleApps + "com.android.settings" + manuallyScopedGoogleApps.reversed()
+        assertEquals(manuallyScopedGoogleApps.sorted(), ApplicationGlassTargets.riskyScopedPackages(scoped))
+        assertTrue(ApplicationGlassTargets.riskyScopedPackages(GlassTargets.HOSTS).isEmpty())
+    }
+
+    @Test
+    fun promptsOnlyForUnacknowledgedPackagesAndResetsRemovedOnes() {
+        val store = "com.android.vending"
+        val services = "com.google.android.gms"
+        val initial = ApplicationGlassTargets.evaluateRiskyScopePrompt(listOf(store), emptySet())
+        assertTrue(initial.shouldPrompt)
+        assertTrue(initial.nextAcknowledged.isEmpty())
+
+        val kept = ApplicationGlassTargets.evaluateRiskyScopePrompt(listOf(store, "example.app"), setOf(store))
+        assertFalse(kept.shouldPrompt)
+        assertEquals(setOf(store), kept.nextAcknowledged)
+
+        val both = setOf(store, services)
+        val added = ApplicationGlassTargets.evaluateRiskyScopePrompt(both, kept.nextAcknowledged)
+        assertTrue(added.shouldPrompt)
+        assertEquals(setOf(store), added.nextAcknowledged)
+
+        val partial = ApplicationGlassTargets.evaluateRiskyScopePrompt(listOf(services), both)
+        assertFalse(partial.shouldPrompt)
+        assertEquals(setOf(services), partial.nextAcknowledged)
+        assertTrue(ApplicationGlassTargets.evaluateRiskyScopePrompt(both, partial.nextAcknowledged).shouldPrompt)
+
+        val removed = ApplicationGlassTargets.evaluateRiskyScopePrompt(emptyList(), setOf(store))
+        assertFalse(removed.shouldPrompt)
+        assertTrue(removed.nextAcknowledged.isEmpty())
+        assertTrue(ApplicationGlassTargets.evaluateRiskyScopePrompt(listOf(store), removed.nextAcknowledged).shouldPrompt)
+    }
+
+    @Test
+    fun preservesManualGoogleScopesEvenWhenPackageInfoIsUnavailable() {
+        val obsolete = ApplicationGlassTargets.obsoleteScopedPackages(manuallyScopedGoogleApps, emptyList()) { true }
+        assertTrue(obsolete.isEmpty())
+    }
+
+    @Test
     fun limitsUninstallGlassToTheExactConfirmationRoute() {
         val installer = "com.google.android.packageinstaller"
         val activity = "com.android.packageinstaller.v2.ui.UninstallLaunch"

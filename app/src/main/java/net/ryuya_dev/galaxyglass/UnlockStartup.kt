@@ -3,32 +3,32 @@ package net.ryuya_dev.galaxyglass
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** One-shot unlock delivery, including unlock during listener registration. No polling. */
+/** 登録中のロック解除も含め、解除通知とキャンセルのいずれかを一度だけ処理する。 */
 internal class UnlockStartup(
     private val isUnlocked: () -> Boolean,
     private val subscribe: (() -> Unit) -> (() -> Unit),
 ) {
-    fun run(ready: () -> Unit) {
+    fun run(ready: () -> Unit): () -> Unit {
         if (isUnlocked()) {
             ready()
-            return
+            return {}
         }
         val completed = AtomicBoolean()
-        val disposed = AtomicBoolean()
         val unsubscribe = AtomicReference<(() -> Unit)?>(null)
         fun dispose() {
-            val action = unsubscribe.get() ?: return
-            if (disposed.compareAndSet(false, true)) action()
+            unsubscribe.getAndSet(null)?.invoke()
         }
         fun check() {
-            if (isUnlocked() && completed.compareAndSet(false, true)) {
+            if (!completed.get() && isUnlocked() && completed.compareAndSet(false, true)) {
                 dispose()
                 ready()
             }
         }
         unsubscribe.set(subscribe(::check))
-        // The signal may arrive synchronously, or unlock may occur without a delivered broadcast
-        // between the initial check and subscription. Cover both without installing twice.
+        // 登録中の同期通知と、初回判定から登録までの間に通知を受けず解除された場合の両方に対応する。
         if (completed.get()) dispose() else check()
+        return {
+            if (completed.compareAndSet(false, true)) dispose()
+        }
     }
 }

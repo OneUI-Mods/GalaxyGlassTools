@@ -14,7 +14,11 @@ The release APK bundles the Android 17 DexKit profiles as `assets/oneui-dexkit-p
 
 SystemUI, One UI Home, and Samsung Capture use dedicated adapters in the owner profile. API 102 bulk scope requests cover launchable system apps (including updated ones) and explicitly listed UI packages such as Samsung Keyboard.
 
-Bulk requests skip headless system daemons, the Google Play Store, Google Play services, Google Services Framework, and Google Wallet. Users can select the four Google packages manually in Vector. Scope cleanup preserves those selections while the packages are installed and enabled. The hook still uses `ApplicationGlassTargets.includes()`.
+Bulk requests skip headless system daemons, the Google Play Store, Google Play services, Google Services Framework, and Google Wallet. Scope cleanup preserves manual selections of these four Google packages in Vector. Their eligible UI processes still use `ApplicationGlassTargets.includes()`.
+
+On Android 16 or later, `GlassActivity` checks the scope on launch, resume, and service connection. A dialog warns about possible effects on Play Integrity checks and root or Zygisk detection. The dialog and the **Targets** card both offer one-tap removal via `XposedService.removeScope()`. **Keep using glass** stores the acknowledged packages locally. A successful scope read clears acknowledgments for packages that have left the scope, so adding them again triggers a new warning.
+
+`HookEntry` detaches before installing hooks in isolated processes and in three non-UI Google Play services processes (`com.google.android.gms:unstable`, `com.google.android.gms.persistent`, and `com.google.android.gms:snet`). A successful hot reload cancels pending unlock receivers and lifecycle callbacks before the old module retires.
 
 For managed profiles, the common adapter requires a separate per-profile scope in Vector and waits for the profile to unlock. Hook processes read appearance settings from the framework's remote preferences.
 

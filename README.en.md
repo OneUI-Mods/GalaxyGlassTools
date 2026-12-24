@@ -25,7 +25,11 @@ The dock checks its own method signatures, so it can work even when other Home e
 
 Glass effects apply to standard toolbars, tabs, search bars, navigation, cards, dialogs, popups, and bottom sheets. The share sheet, Samsung Keyboard backgrounds and suggestions, and the preinstalled Chrome toolbar have dedicated rendering support. The SystemUI scope includes DeX title bars.
 
-Bulk selection skips system daemons without a user interface and some Google apps, including the Google Play Store and Google Play services. To apply glass effects to these Google apps, select them manually in Vector.
+Bulk selection skips system daemons without a user interface and some Google apps, including the Google Play Store and Google Play services. If you add these Google apps manually in Vector, Galaxy Glass Tools warns you that doing so may affect Play Integrity checks or the detection of root or Zygisk.
+
+Choose **Keep using glass** to keep the effects on those apps. To remove all listed apps in one tap, choose **Remove from scope** in the dialog or on the warning card in **Targets**.
+
+The module automatically detaches from isolated processes such as Chrome renderers and from certain background processes of Google Play services, including `:unstable`.
 
 For a work profile, add that profile's system apps to the Vector scope separately.
 

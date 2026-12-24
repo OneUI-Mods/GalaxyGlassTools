@@ -46,6 +46,12 @@
     <string name="glass_system_app_scope_approved">범위를 업데이트했습니다(%2$d개 중 %1$d개). 앱을 다시 열면 적용됩니다.</string>
     <string name="glass_system_app_scope_disconnected">Xposed 관리자 연결을 대기 중입니다. 관리자에서 모듈을 켜고 앱을 다시 여세요.</string>
     <string name="glass_system_app_scope_failed">범위를 추가하지 못했습니다. 다시 시도하거나 Xposed 관리자에서 앱을 선택하세요.</string>
+    <string name="glass_risky_scope_warning_title">Play Integrity 관련 주의 사항</string>
+    <string name="glass_risky_scope_warning_body">다음 앱을 적용 범위에 포함하면 Play Integrity 판정 또는 루팅 및 Zygisk 감지에 영향을 줄 수 있습니다.\n\n%1$s</string>
+    <string name="glass_risky_scope_remove_action">적용 범위에서 제외</string>
+    <string name="glass_risky_scope_keep_action">그대로 사용</string>
+    <string name="glass_risky_scope_removed">해당 앱을 적용 범위에서 제외했습니다.</string>
+    <string name="glass_risky_scope_remove_failed">적용 범위에서 제외하지 못한 앱이 있습니다. 다시 시도하세요.</string>
     <string name="glass_settings_tab_appearance">모양</string>
     <string name="glass_settings_tab_targets">적용 대상</string>
     <string name="glass_settings_tab_management">관리</string>

@@ -46,6 +46,12 @@
     <string name="glass_system_app_scope_approved">作用域已更新（%1$d / %2$d）。重新打开应用即可加载。</string>
     <string name="glass_system_app_scope_disconnected">正在等待 Xposed 管理器。请在管理器中启用模块，然后重新打开此应用。</string>
     <string name="glass_system_app_scope_failed">未能添加作用域。请重试，或在 Xposed 管理器中选择应用。</string>
+    <string name="glass_risky_scope_warning_title">可能影响 Play Integrity 检查</string>
+    <string name="glass_risky_scope_warning_body">将以下应用加入作用域可能会影响 Play Integrity 的判定结果，以及应用对 root 或 Zygisk 的检测。\n\n%1$s</string>
+    <string name="glass_risky_scope_remove_action">从作用域中移除</string>
+    <string name="glass_risky_scope_keep_action">继续使用</string>
+    <string name="glass_risky_scope_removed">已从作用域中移除所列应用。</string>
+    <string name="glass_risky_scope_remove_failed">部分应用未能从作用域中移除，请重试。</string>
     <string name="glass_settings_tab_appearance">外观</string>
     <string name="glass_settings_tab_targets">应用范围</string>
     <string name="glass_settings_tab_management">管理</string>

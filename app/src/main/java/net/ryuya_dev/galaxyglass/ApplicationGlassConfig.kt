@@ -5,12 +5,12 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 
-/** Only appearance preferences are shared with scoped applications. */
+/** スコープ内のアプリとは外観設定だけを共有する。 */
 internal data class ApplicationGlassConfig(val strength: Int, val tint: Int) {
     companion object {
         const val SYSTEM_SWITCH = "glass_system_apps"
         private const val LEGACY_INSTALLED_SWITCH = "glass_installed_apps"
-        // Retain the group used by running 0.3.0 system app processes.
+        // 稼働中の 0.3.0 のシステムアプリが参照するグループ名を維持する。
         const val REMOTE = "system_app_appearance"
 
         fun read(prefs: SharedPreferences): ApplicationGlassConfig {
@@ -25,7 +25,7 @@ internal data class ApplicationGlassConfig(val strength: Int, val tint: Int) {
         fun publish(local: SharedPreferences, remote: SharedPreferences): Boolean =
             remote.edit()
                 .putBoolean(SYSTEM_SWITCH, local.getBoolean("enabled", true) && local.getBoolean(SYSTEM_SWITCH, true))
-                // Disable the old renderer even in third-party processes that still have 0.4.0 loaded.
+                // 0.4.0 が残っているサードパーティーのプロセスでも旧描画処理を無効にする。
                 .putBoolean(LEGACY_INSTALLED_SWITCH, false)
                 .putInt(GlassAppearance.STRENGTH, local.getInt(GlassAppearance.STRENGTH, GlassAppearance.DEFAULT_STRENGTH))
                 .putInt(GlassAppearance.TINT, local.getInt(GlassAppearance.TINT, GlassAppearance.DEFAULT_TINT))
@@ -37,14 +37,39 @@ internal object ApplicationGlassTargets {
     private const val SAMSUNG_KEYBOARD = "com.samsung.android.honeyboard"
     const val PACKAGE_INSTALLER = "com.google.android.packageinstaller"
     private const val UNINSTALL_LAUNCH = "com.android.packageinstaller.v2.ui.UninstallLaunch"
+    private const val GOOGLE_PLAY_SERVICES = "com.google.android.gms"
+    private val GMS_NON_UI_PROCESSES = setOf(
+        "com.google.android.gms:unstable",
+        "com.google.android.gms.persistent",
+        "com.google.android.gms:snet",
+    )
 
     /** 一括追加からは除外するが、Vector などで手動選択した場合は通常どおりガラス効果を適用する。 */
     private val AUTO_SCOPE_EXCLUDED_PACKAGES = setOf(
         "com.android.vending",
-        "com.google.android.gms",
+        GOOGLE_PLAY_SERVICES,
         "com.google.android.gsf",
         "com.google.android.apps.walletnfcrel",
     )
+
+    fun allowsProcess(packageName: String, processName: String, isolated: Boolean = false): Boolean =
+        !isolated && processName != "system" && processName != "system_server" &&
+            !(packageName == GOOGLE_PLAY_SERVICES && processName in GMS_NON_UI_PROCESSES)
+
+    fun riskyScopedPackages(scoped: Collection<String>): List<String> =
+        scoped.filter { it in AUTO_SCOPE_EXCLUDED_PACKAGES }.distinct().sorted()
+
+    data class RiskyScopePromptState(val shouldPrompt: Boolean, val nextAcknowledged: Set<String>)
+
+    /** スコープから外れたパッケージの確認を取り消し、再追加時に警告できるようにする。 */
+    fun evaluateRiskyScopePrompt(
+        currentRisky: Collection<String>,
+        acknowledged: Set<String>,
+    ): RiskyScopePromptState {
+        val currentSet = currentRisky.filter { it in AUTO_SCOPE_EXCLUDED_PACKAGES }.toSet()
+        val retained = acknowledged.intersect(currentSet)
+        return RiskyScopePromptState(currentSet.any { it !in retained }, retained)
+    }
 
     @Suppress("DEPRECATION")
     fun isUninstallConfirmation(packageName: String, activity: String, action: String?): Boolean =
@@ -65,10 +90,7 @@ internal object ApplicationGlassTargets {
     fun includesInAutoScope(packageName: String, flags: Int, enabled: Boolean): Boolean =
         packageName !in AUTO_SCOPE_EXCLUDED_PACKAGES && includes(packageName, flags, enabled)
 
-    /**
-     * 一括追加の対象と専用ホストを除いた既存スコープについて、自動整理の要否を判定する。
-     * 一括追加から除外した Google Play ストアなどは、有効な間は手動選択を保持する。
-     */
+    /** 保持対象を除いた既存スコープについて、自動整理の要否を判定する。 */
     fun shouldPruneScopedPackage(app: ApplicationInfo): Boolean =
         shouldPruneScopedPackage(app.packageName, app.flags, app.enabled)
 
@@ -142,7 +164,8 @@ internal object ApplicationGlassTargets {
         desired: Collection<String>,
         isObsoleteSystemCandidate: (String) -> Boolean,
     ): List<String> {
-        val keep = desired.toSet() + GlassTargets.HOSTS
+        // アプリ情報を取得できない場合も、手動選択した Google アプリは本人の操作でのみ外す。
+        val keep = desired.toSet() + GlassTargets.HOSTS + AUTO_SCOPE_EXCLUDED_PACKAGES
         return scoped
             .asSequence()
             .filter { pkg -> pkg !in keep && isObsoleteSystemCandidate(pkg) }
@@ -166,7 +189,7 @@ internal object ApplicationGlassTargets {
 
     val sheetPlates = mapOf("design_bottom_sheet" to 24)
 
-    // The resource IDs come from these apps' own BZI9 APKs. IDs absent in another version are skipped.
+    // 各アプリの BZI9 版 APK にあるリソース ID を使い、他のバージョンで見つからないものは飛ばす。
     fun plates(packageName: String): Map<String, Int> = when (packageName) {
         "com.android.settings" -> mapOf(
             "aa_settings_cardview" to 24, "sec_dynamic_app_bar_layout" to 0, "search_plate" to 22,

@@ -10,16 +10,20 @@ import android.view.View
 import android.widget.TextView
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.tabs.TabLayout
+import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeResult
+import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeState
 
 class GlassActivity : AppCompatActivity() {
     private enum class Page(@StringRes val title: Int, @IdRes val view: Int) {
@@ -44,17 +48,24 @@ class GlassActivity : AppCompatActivity() {
         val statusKey: String get() = "$host.$key"
     }
 
+    private val prefs by lazy { getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE) }
     private lateinit var statePrefs: SharedPreferences
     private var stateListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var refreshTargetStates: (() -> Unit)? = null
     private var scopeStatus: TextView? = null
     private var scopeGeneration = 0
+    private val connectionListener = { updateSystemAppScope(request = false) }
+    private var riskyScopeDialog: AlertDialog? = null
+    private var riskyScopePackages = emptyList<String>()
+    private var deferRiskyScopePrompt = false
+    private var removingRiskyScopes = false
     private var page = Page.APPEARANCE
 
     override fun onResume() {
         super.onResume()
         refreshTargetStates?.invoke()
-        if (page == Page.TARGETS) updateSystemAppScope(request = false)
+        deferRiskyScopePrompt = false
+        updateSystemAppScope(request = false)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -63,6 +74,9 @@ class GlassActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        FrameworkServiceConnection.removeConnectionListener(connectionListener)
+        riskyScopeDialog?.dismiss()
+        riskyScopeDialog = null
         stateListener?.let(statePrefs::unregisterOnSharedPreferenceChangeListener)
         super.onDestroy()
     }
@@ -85,13 +99,16 @@ class GlassActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
 
         GlassSettings.migrate(this)
-        val prefs = getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE)
         statePrefs = getSharedPreferences("host_status", Context.MODE_PRIVATE)
         val supported = GlassTargets.canCheckHomeGlass() || GlassTargets.supportsCaptureGlass() ||
             GlassTargets.canCheckSystemGlass()
-        bindAppearanceAndTargets(prefs, supported)
+        bindAppearanceAndTargets(supported)
         bindManagement(supported)
         bindPages(Page.entries.getOrElse(state?.getInt(STATE_PAGE) ?: 0) { Page.APPEARANCE })
+        if (GlassTargets.canCheckApplicationGlass()) {
+            FrameworkServiceConnection.addConnectionListener(connectionListener)
+            updateSystemAppScope(request = false)
+        }
     }
 
     private fun bindPages(initialPage: Page) {
@@ -135,7 +152,7 @@ class GlassActivity : AppCompatActivity() {
         }
     }
 
-    private fun bindAppearanceAndTargets(prefs: SharedPreferences, supported: Boolean) {
+    private fun bindAppearanceAndTargets(supported: Boolean) {
         val master = requireViewById<MaterialSwitch>(R.id.glass_enabled).apply {
             isChecked = prefs.getBoolean("enabled", true)
         }
@@ -157,6 +174,9 @@ class GlassActivity : AppCompatActivity() {
         requireViewById<View>(R.id.glass_system_app_scope).apply {
             isEnabled = systemApps.isEnabled
             setOnClickListener { updateSystemAppScope(request = true) }
+        }
+        requireViewById<MaterialButton>(R.id.glass_risky_scope_remove).setOnClickListener {
+            removeRiskyScopes(riskyScopePackages)
         }
         requireViewById<TextView>(R.id.glass_preview_notice).apply {
             visibility = if (supported) View.GONE else View.VISIBLE
@@ -316,19 +336,104 @@ class GlassActivity : AppCompatActivity() {
         if (!GlassTargets.canCheckApplicationGlass()) return
         val status = scopeStatus ?: return
         val generation = ++scopeGeneration
-        FrameworkServiceConnection.applicationScope(this, request) { result ->
-            runOnUiThread {
-                if (isDestroyed || result.state == FrameworkServiceConnection.ScopeState.COUNT &&
-                    generation != scopeGeneration) return@runOnUiThread
-                status.text = when (result.state) {
-                    FrameworkServiceConnection.ScopeState.COUNT ->
-                        getString(R.string.glass_system_app_scope_count, result.applied, result.total)
-                    FrameworkServiceConnection.ScopeState.APPROVED ->
-                        getString(R.string.glass_system_app_scope_approved, result.applied, result.total)
-                    FrameworkServiceConnection.ScopeState.REQUESTED -> getString(R.string.glass_system_app_scope_pending)
-                    FrameworkServiceConnection.ScopeState.DISCONNECTED -> getString(R.string.glass_system_app_scope_disconnected)
-                    FrameworkServiceConnection.ScopeState.FAILED -> getString(R.string.glass_system_app_scope_failed)
+        // 画面の生成・再開・接続通知が続いたときは、照会を一回にまとめる。
+        status.post {
+            if (isDestroyed || isFinishing || (!request && generation != scopeGeneration)) return@post
+            FrameworkServiceConnection.applicationScope(this, request) { result ->
+                runOnUiThread {
+                    if (!request && generation != scopeGeneration) return@runOnUiThread
+                    displaySystemAppScope(result)
                 }
+            }
+        }
+    }
+
+    private fun displaySystemAppScope(result: ScopeResult, fromRemoval: Boolean = false) {
+        val packages = result.riskyPackages
+        // 除外直後に画面を閉じても、次の追加時には改めて確認する。
+        val shouldPrompt = result.scopeAvailable && reconcileRiskyScopeAcknowledgments(packages)
+        if (isDestroyed || isFinishing) return
+        scopeStatus?.text = when (result.state) {
+            ScopeState.COUNT -> getString(R.string.glass_system_app_scope_count, result.applied, result.total)
+            ScopeState.APPROVED -> getString(R.string.glass_system_app_scope_approved, result.applied, result.total)
+            ScopeState.REQUESTED -> getString(R.string.glass_system_app_scope_pending)
+            ScopeState.DISCONNECTED -> getString(R.string.glass_system_app_scope_disconnected)
+            ScopeState.FAILED -> getString(
+                if (fromRemoval) R.string.glass_risky_scope_remove_failed else R.string.glass_system_app_scope_failed,
+            )
+        }
+        if (!result.scopeAvailable && result.state == ScopeState.FAILED) return
+        if (riskyScopePackages != packages) {
+            riskyScopeDialog?.dismiss()
+            deferRiskyScopePrompt = false
+            riskyScopePackages = packages
+        }
+        requireViewById<View>(R.id.glass_risky_scope_card).visibility =
+            if (packages.isEmpty()) View.GONE else View.VISIBLE
+        if (packages.isEmpty()) return
+
+        val message = getString(R.string.glass_risky_scope_warning_body, riskyScopeAppList(packages))
+        requireViewById<TextView>(R.id.glass_risky_scope_message).text = message
+        if (!shouldPrompt) {
+            riskyScopeDialog?.dismiss()
+            return
+        }
+        if (fromRemoval && result.state == ScopeState.FAILED) deferRiskyScopePrompt = true
+        if (removingRiskyScopes || deferRiskyScopePrompt || riskyScopeDialog?.isShowing == true ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+
+        showRiskyScopeDialog(packages, message)
+    }
+
+    private fun reconcileRiskyScopeAcknowledgments(packages: List<String>): Boolean {
+        val acknowledged = prefs.getStringSet(ACKNOWLEDGED_RISKY_PACKAGES, emptySet()).orEmpty()
+        val prompt = ApplicationGlassTargets.evaluateRiskyScopePrompt(packages, acknowledged)
+        if (prompt.nextAcknowledged != acknowledged) {
+            prefs.edit().putStringSet(ACKNOWLEDGED_RISKY_PACKAGES, prompt.nextAcknowledged).apply()
+        }
+        return prompt.shouldPrompt
+    }
+
+    private fun showRiskyScopeDialog(packages: List<String>, message: String) {
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.glass_risky_scope_warning_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.glass_risky_scope_remove_action) { _, _ -> removeRiskyScopes(packages) }
+            .setNegativeButton(R.string.glass_risky_scope_keep_action) { _, _ ->
+                prefs.edit().putStringSet(ACKNOWLEDGED_RISKY_PACKAGES, packages.toSet()).apply()
+            }
+            .setOnCancelListener { deferRiskyScopePrompt = true }
+            .create()
+        dialog.setOnDismissListener {
+            if (riskyScopeDialog === dialog) riskyScopeDialog = null
+        }
+        riskyScopeDialog = dialog
+        dialog.show()
+    }
+
+    private fun riskyScopeAppList(packages: List<String>): String = packages.joinToString("\n") { name ->
+        val label = runCatching {
+            val info = packageManager.getApplicationInfo(name, PackageManager.ApplicationInfoFlags.of(0))
+            packageManager.getApplicationLabel(info).toString().trim()
+        }.getOrNull()
+        if (label.isNullOrEmpty() || label == name) "• $name" else "• $label ($name)"
+    }
+
+    private fun removeRiskyScopes(packages: List<String>) {
+        if (removingRiskyScopes || packages.isEmpty()) return
+        removingRiskyScopes = true
+        val button = requireViewById<MaterialButton>(R.id.glass_risky_scope_remove)
+        button.isEnabled = false
+        riskyScopeDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+        FrameworkServiceConnection.removeRiskyScopes(this, packages) { result ->
+            runOnUiThread {
+                removingRiskyScopes = false
+                displaySystemAppScope(result, fromRemoval = true)
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                button.isEnabled = true
+                val removed = result.state == ScopeState.COUNT
+                val message = if (removed) R.string.glass_risky_scope_removed else R.string.glass_risky_scope_remove_failed
+                Snackbar.make(requireViewById(R.id.glass_root), message, Snackbar.LENGTH_LONG).show()
             }
         }
     }
@@ -414,8 +519,9 @@ class GlassActivity : AppCompatActivity() {
 
     private companion object {
         const val STATE_PAGE = "settings_page"
+        const val ACKNOWLEDGED_RISKY_PACKAGES = "acknowledged_risky_scope_packages"
 
-        // SystemUI and Capture retain the same hooks and diagnostics since 0.4.3.
+        // SystemUI とキャプチャのフックおよび診断は 0.4.3 以降で共通。
         fun hostVersionMatches(key: String, version: Int): Boolean {
             val unchanged = key.startsWith("${GlassTargets.SYSTEM_UI}.") || key.startsWith("${GlassTargets.CAPTURE}.")
             return version == BuildConfig.VERSION_CODE || (unchanged && version in 24..BuildConfig.VERSION_CODE)

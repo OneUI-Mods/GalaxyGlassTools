@@ -46,6 +46,12 @@
     <string name="glass_system_app_scope_approved">已更新作用範圍（%1$d / %2$d）。重新開啟應用程式即可載入。</string>
     <string name="glass_system_app_scope_disconnected">正在等待 Xposed 管理程式。請在管理程式中啟用模組，再重新開啟此應用程式。</string>
     <string name="glass_system_app_scope_failed">無法加入作用範圍。請重試，或在 Xposed 管理程式中選取應用程式。</string>
+    <string name="glass_risky_scope_warning_title">可能影響 Play Integrity 檢查</string>
+    <string name="glass_risky_scope_warning_body">將下列應用程式加入作用範圍，可能會影響 Play Integrity 的判定結果，以及應用程式對 root 或 Zygisk 的偵測。\n\n%1$s</string>
+    <string name="glass_risky_scope_remove_action">從作用範圍移除</string>
+    <string name="glass_risky_scope_keep_action">繼續使用</string>
+    <string name="glass_risky_scope_removed">已從作用範圍移除列出的應用程式。</string>
+    <string name="glass_risky_scope_remove_failed">部分應用程式無法從作用範圍移除，請再試一次。</string>
     <string name="glass_settings_tab_appearance">外觀</string>
     <string name="glass_settings_tab_targets">套用範圍</string>
     <string name="glass_settings_tab_management">管理</string>

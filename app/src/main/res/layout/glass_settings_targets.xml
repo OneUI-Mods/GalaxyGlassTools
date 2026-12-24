@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/glass_targets_page"
     style="@style/GlassSettingsPage"
     android:visibility="gone">
@@ -18,7 +19,51 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
 
-        <!-- Section headers sit above their tiles (grouped list). -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/glass_risky_scope_card"
+            style="@style/GlassHairlineCard"
+            android:layout_marginBottom="16dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="?attr/colorErrorContainer"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="?attr/colorError"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                style="@style/GlassHairlineCardBody"
+                android:paddingTop="16dp">
+
+                <TextView
+                    android:id="@+id/glass_risky_scope_title"
+                    style="@style/GlassSettingsSupporting"
+                    android:accessibilityHeading="true"
+                    android:text="@string/glass_risky_scope_warning_title"
+                    android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+                    android:textColor="?attr/colorOnErrorContainer" />
+
+                <TextView
+                    android:id="@+id/glass_risky_scope_message"
+                    style="@style/GlassSettingsSupporting"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                    android:textColor="?attr/colorOnErrorContainer" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/glass_risky_scope_remove"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:minHeight="52dp"
+                    android:text="@string/glass_risky_scope_remove_action"
+                    android:textColor="?attr/colorOnError"
+                    app:backgroundTint="?attr/colorError" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- グループごとに見出しをカードの上に置く。 -->
         <TextView
             style="@style/GlassHairlineEyebrow"
             android:layout_marginTop="4dp"
