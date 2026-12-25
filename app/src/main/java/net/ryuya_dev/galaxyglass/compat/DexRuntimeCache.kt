@@ -23,10 +23,8 @@ object DexRuntimeCache {
 
     @Volatile private var hostContext: Context? = null
     private val memoryProofs = ConcurrentHashMap<Pair<String, String>, Map<String, String?>>()
-    private val inFlight = ConcurrentHashMap.newKeySet<Pair<String, String>>()
-    private val worker: Executor by lazy {
-        BackgroundExecutors.serial("DexRuntimeDiscovery", daemon = true)
-    }
+    private val inFlight = mutableMapOf<Pair<String, String>, MutableSet<() -> Unit>>()
+    private val worker by lazy { BackgroundExecutors.serial("DexRuntimeDiscovery", daemon = true) }
 
     /** テスト用のメインスレッド判定フック。実機では Looper 比較を使用する。 */
     @Volatile
@@ -45,10 +43,19 @@ object DexRuntimeCache {
     /** ホストプロセスの APK パスを返す。未構成時は null。 */
     fun hostApkPath(): String? = hostContext?.applicationInfo?.sourceDir
 
+    /** 旧世代が探索権を保持したまま次の世代が同じ機能の探索を始めないようにする。 */
+    internal fun isIdle(): Boolean = synchronized(inFlight) { inFlight.isEmpty() }
+
+    internal fun retire() {
+        hostContext = null
+        synchronized(inFlight) { inFlight.clear() }
+        worker.shutdown()
+    }
+
     /** テスト用にインメモリキャッシュと実行中状態を初期化する。 */
     internal fun clearForTest() {
         memoryProofs.clear()
-        inFlight.clear()
+        synchronized(inFlight) { inFlight.clear() }
     }
 
     /**
@@ -58,20 +65,23 @@ object DexRuntimeCache {
     fun queryOrWarmup(
         apk: String,
         rule: String,
+        onReady: (() -> Unit)? = null,
         block: (DexKitBridge) -> Map<String, String?>,
-    ): Map<String, String?>? = try {
-        query(apk, rule, block)
-    } catch (_: PendingDiscoveryException) {
-        null
+    ): Map<String, String?>? = runOffMainOrSync(apk, rule, null, onReady) {
+        discover(apk, rule, block)
     }
 
     fun query(
         apk: String,
         rule: String,
         block: (DexKitBridge) -> Map<String, String?>,
+    ): Map<String, String?> = queryOrWarmup(apk, rule, block = block) ?: throw PendingDiscoveryException(rule)
+
+    private fun discover(
+        apk: String,
+        rule: String,
+        block: (DexKitBridge) -> Map<String, String?>,
     ): Map<String, String?> {
-        val key = apk to rule
-        memoryProofs[key]?.let { return it }
         val context = checkNotNull(hostContext) { "Discovery cache not configured" }
         val uri = Uri.parse("content://${DexKitConfig.MODULE_ID}.dexkit/ready")
         val request =
@@ -84,49 +94,11 @@ object DexRuntimeCache {
                 callUnstableProvider(context, uri, "feature_begin", context.packageName, request)
             ) { "DexKit provider unavailable" }
         val token = start.getString("token")
-        if (token != null && mainThreadCheck()) {
-            scheduleBackgroundDiscovery(context, uri, apk, rule, token, block)
-            throw PendingDiscoveryException(rule)
-        }
-        val result =
-            if (token == null) {
-                val decoded = GenerationStore.decode(checkNotNull(start.getByteArray("snapshot")))
-                if (decoded.state == "interrupted" && key in inFlight) {
-                    throw PendingDiscoveryException(rule)
-                }
-                decoded
-            } else {
-                exploreAndFinish(context, uri, apk, rule, token, block)
-            }
+        val result = if (token == null) {
+            GenerationStore.decode(checkNotNull(start.getByteArray("snapshot")))
+        } else exploreAndFinish(context, uri, apk, rule, token, block)
         check(result.state == "ready") { "Discovery unavailable for this version: ${result.state}" }
-        memoryProofs[key] = result.bindings
         return result.bindings
-    }
-
-    private fun scheduleBackgroundDiscovery(
-        context: Context,
-        uri: Uri,
-        apk: String,
-        rule: String,
-        token: String,
-        block: (DexKitBridge) -> Map<String, String?>,
-    ) {
-        val key = apk to rule
-        if (!inFlight.add(key)) return
-        val executor = workerOverride ?: worker
-        executor.execute {
-            try {
-                val explored = exploreAndFinish(context, uri, apk, rule, token, block)
-                if (explored.state == "ready") {
-                    memoryProofs[key] = explored.bindings
-                }
-                HookEntry.log("DEX_RUNTIME_WARMUP_DONE rule=$rule state=${explored.state}")
-            } catch (error: Throwable) {
-                HookEntry.log("DEX_RUNTIME_WARMUP_FAILED rule=$rule ${error.javaClass.simpleName}: ${error.message}")
-            } finally {
-                inFlight.remove(key)
-            }
-        }
     }
 
     private fun exploreAndFinish(
@@ -180,35 +152,52 @@ object DexRuntimeCache {
         }
     }
 
-    /** テスト用にメインスレッド回避とインメモリキャッシュ挙動を直接検証する内部ヘルパー。 */
+    /** メモリにない場合は永続キャッシュの照会から保存までをまとめて委譲する。 */
     internal fun runOffMainOrSync(
         apk: String,
         rule: String,
         cached: Map<String, String?>?,
+        onReady: (() -> Unit)? = null,
         discover: () -> Map<String, String?>,
     ): Map<String, String?>? {
         val key = apk to rule
         memoryProofs[key]?.let { return it }
-        if (cached != null) {
-            memoryProofs[key] = cached
-            return cached
+        if (cached != null) return cached.also { memoryProofs[key] = it }
+        val defer = mainThreadCheck()
+        synchronized(inFlight) {
+            memoryProofs[key]?.let { return it }
+            inFlight[key]?.let { listeners ->
+                if (onReady != null) listeners.add(onReady)
+                return null
+            }
+            inFlight[key] = mutableSetOf<() -> Unit>().apply {
+                if (defer && onReady != null) add(onReady)
+            }
         }
-        if (mainThreadCheck()) {
-            if (inFlight.add(key)) {
-                val executor = workerOverride ?: worker
-                executor.execute {
-                    try {
-                        memoryProofs[key] = discover()
-                    } finally {
-                        inFlight.remove(key)
-                    }
+        fun resolve(): Map<String, String?> {
+            try {
+                return discover().also { memoryProofs[key] = it }
+            } finally {
+                val listeners = synchronized(inFlight) { inFlight.remove(key) }
+                if (memoryProofs.containsKey(key)) listeners?.forEach { listener ->
+                    BackgroundExecutors.protect({ error ->
+                        HookEntry.log("DEX_RUNTIME_CALLBACK_FAILED ${error.javaClass.simpleName}")
+                    }, listener)
                 }
             }
-            return null
         }
-        val resolved = discover()
-        memoryProofs[key] = resolved
-        return resolved
+        if (!defer) return resolve()
+        try {
+            (workerOverride ?: worker).execute {
+                BackgroundExecutors.protect({ error ->
+                    HookEntry.log("DEX_RUNTIME_WARMUP_FAILED rule=$rule ${error.javaClass.simpleName}")
+                }) { resolve() }
+            }
+        } catch (error: java.util.concurrent.RejectedExecutionException) {
+            synchronized(inFlight) { inFlight.remove(key) }
+            throw error
+        }
+        return null
     }
 
     fun list(values: Map<String, String?>, key: String): List<String> =

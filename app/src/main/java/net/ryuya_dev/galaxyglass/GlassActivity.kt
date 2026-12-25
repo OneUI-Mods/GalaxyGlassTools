@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
@@ -321,13 +322,19 @@ class GlassActivity : AppCompatActivity() {
             .setMessage(R.string.glass_crash_guard_reset_confirm)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.glass_crash_guard_reset_action) { _, _ ->
-                ConfigProvider.resetCrashGuard(this)
-                refreshTargetStates?.invoke()
-                Snackbar.make(
-                    requireViewById(R.id.glass_root),
-                    R.string.glass_crash_guard_reset_done,
-                    Snackbar.LENGTH_LONG,
-                ).show()
+                ConfigProvider.resetCrashGuard(this) { saved ->
+                    if (isDestroyed || isFinishing) return@resetCrashGuard
+                    if (!saved) {
+                        Toast.makeText(this, R.string.glass_crash_guard_reset_failed, Toast.LENGTH_LONG).show()
+                        return@resetCrashGuard
+                    }
+                    refreshTargetStates?.invoke()
+                    Snackbar.make(
+                        requireViewById(R.id.glass_root),
+                        R.string.glass_crash_guard_reset_done,
+                        Snackbar.LENGTH_LONG,
+                    ).show()
+                }
             }
             .show()
     }

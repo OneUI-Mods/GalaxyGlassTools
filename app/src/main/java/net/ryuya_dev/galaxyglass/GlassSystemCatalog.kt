@@ -2,7 +2,7 @@ package net.ryuya_dev.galaxyglass
 
 import android.content.res.Resources
 
-/** Native view anchors verified in the One UI 9 BZI9 SystemUI APK. */
+/** One UI 9 BZI9 の SystemUI APK で確認済みの標準ビュー。 */
 internal object GlassSystemCatalog {
     data class Target(
         val id: Int,
@@ -21,7 +21,7 @@ internal object GlassSystemCatalog {
         val notificationControls: NotificationControls?,
     )
 
-    /** A null name targets the inflated root. CREATE_NONE never adds a background to a bare view. */
+    /** 名前が null ならルートを対象にする。CREATE_NONE では背景のないビューに背景を追加しない。 */
     private data class Anchor(
         val name: String?,
         val cornerDp: Int = CREATE_NONE,
@@ -55,7 +55,7 @@ internal object GlassSystemCatalog {
     private val editAreas = listOf(shadePlate("qs_active_page_parent", 28), shadePlate("qs_available_area", 28))
 
     private val layouts = listOf(
-        // SystemUI dialogs and Samsung tile details.
+        // SystemUI ダイアログと Samsung タイルの詳細。
         dialog("internet_connectivity_dialog"),
         dialog("bluetooth_tile_dialog"),
         dialog("hearing_devices_tile_dialog"),
@@ -104,7 +104,7 @@ internal object GlassSystemCatalog {
         Layout("qs_quick_control_bar", listOf(shadePlate(null, 24))),
         root("sec_quick_settings_security_footer", 20),
 
-        // System-owned overlays. Media and screenshot thumbnails have separate image views.
+        // システムのオーバーレイ。メディアとスクリーンショットのサムネイルは別の画像ビューを持つ。
         plate("clipboard_overlay", "clipboard_preview", "actions_container_background", "minimized_preview"),
         Layout("clipboard_edit_text_activity", listOf(Anchor("done_button", 24))),
         plate("screenshot_shelf", "actions_container_background", "screenshot_message_container"),
@@ -174,7 +174,7 @@ internal object GlassSystemCatalog {
         Layout("qs_setting_edit_actionbar", listOf(Anchor("action_arrow", 21))),
         Layout("qspanel_media_devices_bar_layout", listOf(shadePlate("device_touch_area", 24), shadePlate("media_touch_area", 24))),
 
-        // Device Controls and Flex Mode can be surfaced without any captured backdrop.
+        // デバイス操作とフレックスモードは背景をキャプチャせずに表示できる。
         dialog("controls_dialog"),
         roundedPlate("controls_no_favorites", 24, "controls_no_favorites_group"),
         roundedPlate("controls_with_favorites", 24, "controls_scroll_view", "controls_panel"),
@@ -195,7 +195,7 @@ internal object GlassSystemCatalog {
         roundedPlate("floating_touchpad_media_panel", 22, "action_resume", "action_pause",
             "action_skip_previous", "action_skip_next"),
 
-        // Window-management controls. These never select a hosted app surface.
+        // ウィンドウ管理の操作部だけを対象とし、内部のアプリ画面は選ばない。
         root("caption_window_decor", 12),
         roundedPlate("desktop_mode_app_header", 12, "desktop_mode_caption"),
         roundedPlate("desktop_mode_fullscreen_header", 12, "desktop_mode_caption"),
@@ -241,13 +241,13 @@ internal object GlassSystemCatalog {
         root("mw_desktop_mode_tile_popup_menu"),
         plate("user_switcher_fullscreen", "add"),
 
-        // Samsung and AOSP power menus.
+        // Samsung と AOSP の電源メニュー。
         plate("global_actions_grid_lite", "android:list"),
         root("sec_global_actions_screen_capture_popup"),
         Layout("sec_global_actions_keysettingsview", listOf(Anchor("sec_global_actions_key_settings", 28))),
         Layout("sec_global_actions_item", listOf(Anchor("sec_global_actions_icon", powerActionIcon = true))),
 
-        // These shortcuts have no backdrop capture or authentication content.
+        // これらのショートカットには背景キャプチャや認証内容が含まれない。
         Layout("keyguard_sec_affordance_view_left", listOf(Anchor("start_button", 22)), lockScreen = true),
         Layout("keyguard_sec_affordance_view_right", listOf(Anchor("end_button", 22)), lockScreen = true),
         Layout("ongoing_nowbar_view", listOf(Anchor(null, 24)), lockScreen = true),
@@ -268,6 +268,13 @@ internal object GlassSystemCatalog {
         "com.android.systemui.user.UserSwitcherPopupMenu" to "user_switcher_popup",
     )
     const val QS_TOOLTIP = "quick_panel_tooltip"
+
+    private val popupSurfaces = (popupMenus.values + QS_TOOLTIP).associateWith { name ->
+        Surface(name, listOf(Target(ROOT, 22, keepFill = name == "quick_panel_edit_popup")),
+            dialog = false, lockScreen = false, notificationControls = null)
+    }
+
+    fun popupSurface(name: String): Surface? = popupSurfaces[name]
 
     fun isDiagnosticName(name: String): Boolean = name == EDITOR || name == LOCK_NOTIFICATIONS ||
         name == NOTIFICATION_SHELF || name == BUBBLE_FLYOUT || name == SAMSUNG_TOOLTIP ||

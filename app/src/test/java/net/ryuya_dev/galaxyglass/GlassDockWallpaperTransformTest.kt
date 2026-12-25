@@ -15,6 +15,20 @@ class GlassDockWallpaperTransformTest {
     private val state = GlassDockWallpaperState { nowMs }
 
     @Test
+    fun pausedZoomKeepsItsScaleWithoutRequestingMoreFrames() {
+        state.onScale(1.15f)
+        assertTrue(state.animating)
+        state.onPause()
+        state.onScale(1.15f)
+        assertEquals(1.15f, state.scale, 0f)
+        assertFalse(state.animating)
+        state.onResume()
+        assertTrue(state.animating)
+        state.onSurfaceDestroyed()
+        assertFalse(state.animating)
+    }
+
+    @Test
     fun rightMarginPreservesFullDockWidthInsideHotseatPadding() {
         val rightMargin = dockTrailingMargin(hostSize = 1440, trailingPadding = 52, outputEnd = 1404)
         assertEquals(-16, rightMargin)

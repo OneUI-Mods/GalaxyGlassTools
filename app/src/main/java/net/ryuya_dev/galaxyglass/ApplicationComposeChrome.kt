@@ -7,7 +7,7 @@ import java.lang.reflect.Modifier as JvmModifier
 import java.lang.reflect.InvocationHandler
 import java.util.WeakHashMap
 
-/** Applies glass to identified Material 2 and 3 chrome and floating panels. */
+/** Material 2・3 の操作部とフローティングパネルにガラス効果を適用する。 */
 internal class ApplicationComposeChrome(
     loader: ClassLoader,
     installed: MutableSet<Method>,
@@ -40,7 +40,7 @@ internal class ApplicationComposeChrome(
                 }
             }
             add(material2Sheet, "ModalBottomSheetLayout", Surface.SHEET)
-            // Both Drawer functions subcompose their Surface inside BoxWithConstraints.
+            // どちらの Drawer も BoxWithConstraints 内で Surface を別途構成する。
             for (name in listOf("ModalDrawer", "BottomDrawer")) {
                 add("androidx.compose.material.DrawerKt\$$name\$1", "invoke", Surface.DRAWER)
             }
@@ -122,6 +122,7 @@ internal class ApplicationComposeChrome(
                         drawContent.invoke(native)
                         runCatching {
                             val current = node.get(native) ?: return@runCatching
+                            // 保護判定中に標準描画へ戻ったノードも判定完了時の再描画対象に残す。
                             nodes[current] = Unit
                             val view = owner.invoke(null, current) as? View ?: return@runCatching
                             val level = strength(view)
@@ -162,8 +163,8 @@ internal class ApplicationComposeChrome(
                     var surface = renderer.surface
                     if (renderer.legacyPanel) {
                         val source = composingLegacy.get() ?: return@aroundMethod chain.proceed()
-                        // Style the native panel call. Surfaces composed by application content
-                        // within the same layout retain their own appearance.
+                        // 標準パネルの呼び出しに限定する。
+                        // 同じレイアウト内のアプリ独自の Surface は外観を維持する。
                         val caller = Throwable().stackTrace.firstOrNull {
                             val owner = it.className
                             owner != renderer.method.declaringClass.name &&

@@ -3,6 +3,7 @@ package net.ryuya_dev.galaxyglass
 import dev.ryuya.xposedkit.HotReloadGate
 import dev.ryuya.xposedkit.PendingOldHooks
 import io.github.libxposed.api.XposedInterface.HookHandle
+import io.github.libxposed.api.error.HookFailedError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -20,6 +21,29 @@ class HotReloadSafetyTest {
             onUnhook()
             null
         } as HookHandle
+
+    @Test
+    fun delayedStartupRollsBackOnlyLiveHandlesInReverseOrder() {
+        val releases = mutableListOf<Int>()
+        val method = String::class.java.getMethod("length")
+        fun record(id: Int) = ModernHook.recordHook(method, hook { releases += id })
+        ModernHook.beginStartup()
+        val first = record(1)
+        record(2).unhook()
+        record(3)
+        ModernHook.protectStartup({ ModernHook.finishStartup(success = false) }) {
+            throw HookFailedError("遅延初期化に失敗")
+        }
+        first.unhook()
+        assertEquals(listOf(2, 3, 1), releases)
+        ModernHook.beginStartup()
+        val live = record(4)
+        ModernHook.finishStartup(success = true)
+        ModernHook.finishStartup(success = false)
+        assertEquals(listOf(2, 3, 1), releases)
+        live.unhook()
+        assertEquals(listOf(2, 3, 1, 4), releases)
+    }
 
     @Test
     fun executorIsIdleOnlyWhenNoTaskIsRunningOrQueued() {

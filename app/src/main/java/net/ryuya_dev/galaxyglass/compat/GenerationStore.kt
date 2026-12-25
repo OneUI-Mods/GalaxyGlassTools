@@ -27,7 +27,7 @@ class GenerationStore(
     fun readExisting(generation: String): Result? {
         val file = File(directory, digest(generation) + ".bin")
         if (!file.exists()) return null
-        val current = read(file)
+        val current = read(file) ?: return null
         if (current.state == "interrupted") {
             val attempts = current.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1
             if (attempts < maxInterruptedAttempts) return null
@@ -59,8 +59,7 @@ class GenerationStore(
     fun readOrExplore(generation: String, explore: () -> Map<String, String?>): Result =
         locked(generation) { file ->
             var nextAttempt = 1
-            if (file.exists()) {
-                val existing = read(file)
+            read(file)?.let { existing ->
                 if (existing.state != "interrupted") return@locked existing
                 val previousAttempts = existing.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1
                 if (previousAttempts >= maxInterruptedAttempts) {
@@ -92,8 +91,7 @@ class GenerationStore(
         locked(generation) { file ->
             val now = clock()
             var nextAttempt = 1
-            if (file.exists()) {
-                val current = read(file)
+            read(file)?.let { current ->
                 if (current.state != "interrupted") {
                     return@locked ExternalClaim(current, null)
                 }
@@ -124,8 +122,7 @@ class GenerationStore(
     fun finishExternal(generation: String, token: String, result: Result): Boolean =
         locked(generation) { file ->
             require(result.state in setOf("ready", "failed", "native-unavailable"))
-            if (!file.exists()) return@locked false
-            val current = read(file)
+            val current = read(file) ?: return@locked false
             if (current.state != "interrupted" || current.bindings[KEY_CLAIM] != token)
                 return@locked false
             write(file, result)
@@ -184,13 +181,16 @@ class GenerationStore(
         return deleted
     }
 
-    private fun read(file: File): Result =
-        try {
+    /** 破損結果は外部に返さず、ロック下で再読込してから同一世代を再生成する。 */
+    private fun read(file: File): Result? {
+        if (!file.exists()) return null
+        return try {
             check(file.length() <= MAX_BYTES)
             decode(file.readBytes())
         } catch (_: Exception) {
-            Result("corrupt")
+            null
         }
+    }
 
     private fun write(file: File, result: Result) {
         val bytes = encode(result)

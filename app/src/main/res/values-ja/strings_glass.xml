@@ -67,6 +67,7 @@
     <string name="glass_crash_guard_reset">クラッシュ保護を解除</string>
     <string name="glass_crash_guard_reset_confirm">System UI・One UI Home・キャプチャ・システムアプリのクラッシュ保護を解除しますか？</string>
     <string name="glass_crash_guard_reset_action">解除する</string>
+    <string name="glass_crash_guard_reset_failed">クラッシュ保護の解除を保存できませんでした。</string>
     <string name="glass_crash_guard_reset_done">クラッシュ保護を解除しました。対象アプリを再起動またはリロードすると反映されます。</string>
     <string name="dynamic_ui">Material You</string>
 </resources>

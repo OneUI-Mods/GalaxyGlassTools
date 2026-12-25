@@ -49,11 +49,11 @@ internal object GlassQuickTilesDexResolver {
      * 永続・インメモリキャッシュ付きで SystemUI の QuickTiles 合成シンボルを解決する。
      * キャッシュミス時はメインスレッドをブロックせずバックグラウンド解析へ逃がし `null` を返す。
      */
-    fun resolve(): Bindings? {
+    fun resolve(onReady: () -> Unit): Bindings? {
         val apk = DexRuntimeCache.hostApkPath() ?: return null
         memoryCache[apk]?.let { return it }
         val map = runCatching {
-            DexRuntimeCache.queryOrWarmup(apk, RULE) { bridge -> scan(bridge) }
+            DexRuntimeCache.queryOrWarmup(apk, RULE, onReady) { bridge -> scan(bridge) }
         }.onFailure {
             HookEntry.log("GLASS_QUICK_TILES_DEXKIT_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull() ?: return null

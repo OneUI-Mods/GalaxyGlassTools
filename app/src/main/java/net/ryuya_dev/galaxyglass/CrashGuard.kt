@@ -44,6 +44,21 @@ class CrashGuard private constructor(
 
         internal fun resume(context: Context): CrashGuard = resume(context, FILE)
 
+        /** メインの既存記録を維持し、サブプロセスは実名ごとに異なるファイルへ保存する。 */
+        internal fun captureFile(process: String): String {
+            if (process == GlassTargets.CAPTURE) return FILE
+            require(process.startsWith("${GlassTargets.CAPTURE}:"))
+            val suffix = process.substringAfter(':')
+            require(suffix.matches(Regex("[a-zA-Z0-9._-]+")))
+            return "$FILE.capture.$suffix"
+        }
+
+        internal fun enterCapture(context: Context, process: String): CrashGuard =
+            enter(context, process, captureFile(process))
+
+        internal fun resumeCapture(context: Context, process: String): CrashGuard =
+            resume(context, captureFile(process))
+
         internal fun resumeAppearanceHelper(context: Context, process: String): CrashGuard {
             val file = if (isSystemUiAppearanceHelper(process)) "$FILE.${process.removePrefix(SYSTEM_UI_PREFIX)}"
                 else "$FILE.systemapp.${process.substringAfter(':', "main")}"
@@ -55,8 +70,10 @@ class CrashGuard private constructor(
             return enter(context, process, "$FILE.${process.removePrefix(SYSTEM_UI_PREFIX)}")
         }
 
-        internal fun resumeApplicationGlass(context: Context, process: String): CrashGuard =
-            resume(context, applicationGlassFile(process))
+        internal fun resumeApplicationGlass(context: Context, process: String, wasBlocked: Boolean): CrashGuard =
+            // ブロック済みなら現行版の署名・版番号・手動解除時刻で再判定する。
+            // 継続中の正常な試行は 3 回目でも再加算しない。
+            if (wasBlocked) enterApplicationGlass(context, process) else resume(context, applicationGlassFile(process))
 
         internal fun enterApplicationGlass(context: Context, process: String): CrashGuard {
             val recovery = if (process == "com.android.chrome") "chrome-custom-tab-background" else null
@@ -108,12 +125,15 @@ class CrashGuard private constructor(
             return CrashGuard(file, stored, isBlocked = !allowed)
         }
 
+        internal fun matchesExit(process: String, start: Long, exitProcess: String?, timestamp: Long) =
+            exitProcess == process && timestamp >= start
+
         private fun previousExit(context: Context, processName: String, startedAtMs: Long): StartupPolicy.Exit {
             return try {
                 val manager = context.getSystemService(ActivityManager::class.java)
                 // 記録した試行の直後に終了した同名プロセスを選び、後続の起動の終了理由と混同しない。
                 val exit = manager?.getHistoricalProcessExitReasons(context.packageName, 0, 8)
-                    ?.filter { it.processName == processName && it.timestamp >= startedAtMs }
+                    ?.filter { matchesExit(processName, startedAtMs, it.processName, it.timestamp) }
                     ?.minByOrNull { it.timestamp } ?: return StartupPolicy.Exit.UNKNOWN
                 StartupPolicy.classifyExit(exit.reason, exit.importance, exit.description)
             } catch (_: RuntimeException) {

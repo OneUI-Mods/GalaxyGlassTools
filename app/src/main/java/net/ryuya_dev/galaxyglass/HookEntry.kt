@@ -41,6 +41,8 @@ class HookEntry : XposedModule() {
     private var applicationGlassApp: Application? = null
     // 初回Activity/IME起動待ちのシステムアプリもホットリロード引き継ぎ対象にし、拒否連発によるDEXリークを防ぐ。
     private var pendingApplicationGlassApp: Application? = null
+    private var pendingApplicationActivity = WeakReference<Activity>(null)
+    private var waitingForUnlock = false
     private var pendingApplicationUnlockCancel: CancelHandle? = null
     private var pendingApplicationLifecycle: Application.ActivityLifecycleCallbacks? = null
     private var pendingApplicationIme: WeakReference<InputMethodService> = WeakReference(null)
@@ -86,61 +88,78 @@ class HookEntry : XposedModule() {
             val result = chain.proceed()
             val app = chain.thisObject as Application
             if (app.packageName == target) whenHostUnlocked(app) { activity ->
-                runCatching {
-                    if (!capture && !homeEdge && startMode != HostStartMode.DOCK_ONLY) DexSymbols.configure(app)
+                val initial = WeakReference(activity)
+                protectedStartup(app) {
                     val guard = when {
+                        capture -> CrashGuard.enterCapture(app, process)
                         helper -> CrashGuard.enterSystemUiAppearanceHelper(app, process)
                         homeEdge -> CrashGuard.enterApplicationGlass(app, process)
                         else -> CrashGuard.enter(app)
                     }
                     if (guard.blocked()) {
-                        val feature = when {
-                            capture -> CAPTURE_SETTING
-                            homeEdge -> "glass_home_edge_settings"
-                            target == LAUNCHER -> GlassAppearance.HOME
-                            else -> GlassAppearance.SYSTEM_SURFACES
-                        }
-                        HostStatus.reportFeature(app, feature, "CRASH_GUARD", "", BuildConfig.VERSION_CODE)
-                    } else {
-                        if (capture) {
-                            installCapture(app, param.classLoader, null)
-                            scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
-                            return@runCatching
-                        }
-                        if (target == SYSTEM_UI || target == LAUNCHER) {
-                            fun attach(dock: GlassDockContract? = null) {
-                                installAppearanceHost(app, param.classLoader, null,
-                                    initialActivity = activity?.takeUnless(Activity::isDestroyed), dockContract = dock)
-                                scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
-                            }
-                            fun attachDock() {
-                                val dock = if (target == LAUNCHER) {
-                                    runCatching { GlassDockContract.bind(param.classLoader) }.getOrNull()
-                                } else null
-                                if (dock != null) attach(dock)
-                                else {
-                                    // 非対応契約でフック未登録のまま終了する経路では試行を取り消し誤カウントを防ぐ。
-                                    guard.healthy()
-                                    HostStatus.reportFeature(app, if (target == LAUNCHER) GlassAppearance.HOME
-                                        else GlassAppearance.SYSTEM_SURFACES, "UNSUPPORTED", "Host contract", BuildConfig.VERSION_CODE)
-                                }
-                            }
-                            when (startMode) {
-                                HostStartMode.DOCK_ONLY -> attachDock()
-                                HostStartMode.REVIEWED_PREPARED -> {
-                                    if (homeEdge) attach() else DexSymbols.whenPrepared(app) { attach() }
-                                }
-                                HostStartMode.DISCOVERED_OR_DOCK -> DexSymbols.whenDiscovered(app) {
-                                    if (DexSymbols.provenTarget(param.classLoader)) attach() else attachDock()
-                                }
-                            }
-                            return@runCatching
-                        }
+                        HostStatus.reportFeature(app, startupFeature(app), "CRASH_GUARD", "", BuildConfig.VERSION_CODE)
+                        return@protectedStartup
                     }
-                }.onFailure { log("Glass startup unavailable: ${it.javaClass.simpleName} ${it.message}") }
+                    val loader = param.classLoader
+                    fun install() = protectedStartup(app) installHost@{
+                        val dockOnly = startMode == HostStartMode.DOCK_ONLY ||
+                            (startMode == HostStartMode.DISCOVERED_OR_DOCK && !DexSymbols.provenTarget(loader))
+                        if (capture) {
+                            installCapture(app, loader, null)
+                        } else {
+                            val dock = if (dockOnly && target == LAUNCHER) {
+                                runCatching { GlassDockContract.bind(loader) }.getOrNull()
+                            } else null
+                            if (dockOnly && dock == null) {
+                                // 未対応の契約では試行を取り消し、連続失敗に含めない。
+                                guard.healthy()
+                                HostStatus.reportFeature(app, startupFeature(app), "UNSUPPORTED",
+                                    "Host contract", BuildConfig.VERSION_CODE)
+                                return@installHost
+                            }
+                            installAppearanceHost(app, loader, null,
+                                initialActivity = initial.get()?.takeUnless(Activity::isDestroyed), dockContract = dock)
+                        }
+                        scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
+                    }
+                    when {
+                        capture || homeEdge || startMode == HostStartMode.DOCK_ONLY -> install()
+                        startMode == HostStartMode.REVIEWED_PREPARED -> DexSymbols.whenPrepared(app, ::install)
+                        else -> DexSymbols.whenDiscovered(app, ::install)
+                    }
+                }
             }
             result
         }
+    }
+
+    private fun startupFeature(app: Application) = when {
+        app.packageName == CAPTURE -> CAPTURE_SETTING
+        process == "$LAUNCHER:cocktailsettings" -> "glass_home_edge_settings"
+        app.packageName == LAUNCHER -> GlassAppearance.HOME
+        else -> GlassAppearance.SYSTEM_SURFACES
+    }
+
+    private fun protectedStartup(app: Application, action: () -> Unit) {
+        ModernHook.protectStartup({ startupFailed(app, it) }, action)
+    }
+
+    private fun startupFailed(app: Application, error: Throwable) {
+        guardMark?.let(main::removeCallbacks)
+        guardMark = null
+        guardDeadline = 0L
+        ModernHook.finishStartup(success = false)
+        runCatching { ModernHook.retireDeoptSession() }.onFailure(error::addSuppressed)
+        runCatching { appearanceHost?.close() }.onFailure(error::addSuppressed)
+        runCatching { capture?.close() }.onFailure(error::addSuppressed)
+        DexSymbols.cancelPendingPreparation()
+        appearanceHost = null
+        capture = null
+        hostApp = null
+        hostLoader = null
+        pendingOldHooks.unhookAll()
+        log("GLASS_STARTUP_UNAVAILABLE process=$process ${error.javaClass.simpleName}: ${error.message}")
+        HostStatus.reportFeature(app, startupFeature(app), "UNSUPPORTED", error.javaClass.simpleName, BuildConfig.VERSION_CODE)
     }
 
     private fun whenHostUnlocked(app: Application, ready: (Activity?) -> Unit) {
@@ -189,7 +208,8 @@ class HookEntry : XposedModule() {
                 val savedIme = pendingApplicationIme.get()
                 if (!stopForHotReload {
                         param.setSavedInstanceState(
-                            arrayOf(pendingApp, pendingApp.classLoader, null, 0L, true, savedIme),
+                            arrayOf(pendingApp, pendingApp.classLoader, null, 0L, true, savedIme,
+                                waitingForUnlock, WeakReference(pendingApplicationActivity.get())),
                         )
                     }) return@handOff false
                 pendingApplicationLifecycle?.let {
@@ -198,6 +218,8 @@ class HookEntry : XposedModule() {
                 pendingApplicationLifecycle = null
                 pendingApplicationGlassApp = null
                 pendingApplicationIme.clear()
+                pendingApplicationActivity.clear()
+                waitingForUnlock = false
                 return@handOff true
             }
             val app = hostApp
@@ -250,7 +272,9 @@ class HookEntry : XposedModule() {
                     val previous = state.getOrNull(2) as? Array<*>
                     if (previous == null) {
                         val savedIme = state.getOrNull(5) as? InputMethodService
-                        prepareApplicationGlass(app, savedIme)
+                        val activity = (state.getOrNull(7) as? WeakReference<*>)?.get() as? Activity
+                        prepareApplicationGlass(app, savedIme, activity?.takeUnless(Activity::isDestroyed),
+                            resumeWaiting = state.getOrNull(6) as? Boolean ?: (savedIme != null))
                     } else {
                         val activity = (previous.firstOrNull() as? WeakReference<*>)?.get() as? Activity
                         installApplicationGlass(app, activity?.takeUnless(Activity::isDestroyed), previous)
@@ -271,7 +295,7 @@ class HookEntry : XposedModule() {
             reconnectState = state
             check(MainThreadReload.run(main) {
                 val install = {
-                    val guard = if (captureTarget) CrashGuard.resume(app)
+                    val guard = if (captureTarget) CrashGuard.resumeCapture(app, process)
                         else if (process == LAUNCHER || process == SYSTEM_UI) CrashGuard.resume(app)
                         else CrashGuard.resumeAppearanceHelper(app, process)
                     check(!guard.blocked()) { "Glass startup protection is active" }
@@ -282,15 +306,20 @@ class HookEntry : XposedModule() {
                         val appearanceState = state.getOrNull(2) as? Array<*>
                         // 旧版でドックと長押しメニューのみに制限していた端末も、更新後の条件で判定する。
                         val dock = if (homeDockAndMenu) GlassDockContract.bind(loader) else null
-                        installAppearanceHost(app, app.classLoader, appearanceState, ::reportHotUpdate, dockContract = dock)
+                        installAppearanceHost(app, app.classLoader, appearanceState, ready = {
+                            reportHotUpdate()
+                            reconnectState = null
+                        }, dockContract = dock)
                     }
                     if (deadline > 0) scheduleCaptureHealth(guard, deadline)
                     pendingOldHooks.unhookAll()
-                    if (captureTarget) reportHotUpdate()
-                    reconnectState = null
+                    if (captureTarget) {
+                        reportHotUpdate()
+                        reconnectState = null
+                    }
                 }
                 if (captureTarget || process == "$LAUNCHER:cocktailsettings" || homeDockAndMenu) {
-                    install()
+                    protectedStartup(app, install)
                 } else {
                     // 探索済みなら同期的に呼ばれるため、登録前に旧フックの解除をコールバックへ委ねる。
                     deferredOldHooks = true
@@ -301,11 +330,7 @@ class HookEntry : XposedModule() {
                                 return@whenDiscovered
                             }
                             try {
-                                install()
-                            } catch (error: Exception) {
-                                log("GLASS_HOT_RELOAD_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
-                            } catch (error: LinkageError) {
-                                log("GLASS_HOT_RELOAD_UNAVAILABLE ${error.javaClass.simpleName}: ${error.message}")
+                                protectedStartup(app, install)
                             } finally {
                                 // 登録失敗時も旧フックは解除し、次回の更新に必要な再接続状態だけ残す。
                                 pendingOldHooks.unhookAll()
@@ -333,7 +358,7 @@ class HookEntry : XposedModule() {
             (packageName == LAUNCHER && (name == LAUNCHER ||
                 (name == "$LAUNCHER:cocktailsettings" && GlassTargets.supportsFullHomeGlass())))
 
-    private inline fun startHost(
+    private fun startHost(
         app: Application,
         loader: ClassLoader,
         feature: String,
@@ -345,8 +370,9 @@ class HookEntry : XposedModule() {
             start(session)
             session.scheduleCallGraph(app)
         } catch (error: Throwable) {
-            ModernHook.retireDeoptSession()
-            close()
+            ModernHook.finishStartup(success = false)
+            runCatching { ModernHook.retireDeoptSession() }.onFailure(error::addSuppressed)
+            runCatching(close).onFailure(error::addSuppressed)
             throw error
         }
     }
@@ -370,9 +396,12 @@ class HookEntry : XposedModule() {
         }) { session ->
             // ホームなどでは初回設定の反映時にフックを登録する。開始時に対象がなければその時点で解析する。
             var waitingForHooks = false
-            host.start(state) {
+            host.start(state, failed = { error ->
+                if (appearanceHost === host) startupFailed(app, error)
+            }) {
                 if (waitingForHooks) session.scheduleCallGraph(app)
                 ready?.invoke()
+                ModernHook.finishStartup(success = true)
             }
             waitingForHooks = session.recordedMethodCount == 0
         }
@@ -383,10 +412,11 @@ class HookEntry : XposedModule() {
 
     private fun installCapture(app: Application, loader: ClassLoader, state: Any?) {
         GlassHookDispatch.track()
-        val host = GlassCaptureHost(app, loader)
+        val host = GlassCaptureHost(app, loader, process)
         startHost(app, loader, feature = "glass_capture_$process", close = host::close) {
             host.start(state)
         }
+        ModernHook.finishStartup(success = true)
         capture = host
         hostApp = app
         hostLoader = loader
@@ -440,6 +470,7 @@ class HookEntry : XposedModule() {
         startHost(app, app.classLoader, feature = "glass_app_${app.packageName}", close = host::close) {
             host.start(activity, previous)
         }
+        ModernHook.finishStartup(success = true)
         applicationGlass = host
         applicationGlassApp = app
     }
@@ -457,12 +488,15 @@ class HookEntry : XposedModule() {
         }.onFailure { log("GLASS_APP_INPUT_METHOD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}") }
     }
 
-    private fun prepareApplicationGlass(app: Application, initialIme: InputMethodService? = null) {
+    private fun prepareApplicationGlass(
+        app: Application, initialIme: InputMethodService? = null,
+        initialActivity: Activity? = null, resumeWaiting: Boolean = false,
+    ) {
         GlassHookDispatch.track()
-        var waitingForUnlock = false
+        waitingForUnlock = false
         var attempts = 0
         var adapterFailed = false
-        var activity = WeakReference<Activity>(null)
+        pendingApplicationActivity = WeakReference(initialActivity)
         var inputMethod = WeakReference<InputMethodService>(initialIme)
         pendingApplicationGlassApp = app
         pendingApplicationIme = WeakReference(initialIme)
@@ -471,6 +505,7 @@ class HookEntry : XposedModule() {
             if (pendingApplicationLifecycle === lifecycle) pendingApplicationLifecycle = null
             if (pendingApplicationGlassApp === app) pendingApplicationGlassApp = null
             pendingApplicationIme.clear()
+            pendingApplicationActivity.clear()
         }
         fun start() {
             if (pendingApplicationGlassApp !== app || waitingForUnlock || applicationGlass != null ||
@@ -483,7 +518,7 @@ class HookEntry : XposedModule() {
                     waitingForUnlock = false
                     attempts++
                     runCatching {
-                        installApplicationGlass(app, activity.get()?.takeUnless(Activity::isDestroyed))
+                        installApplicationGlass(app, pendingApplicationActivity.get()?.takeUnless(Activity::isDestroyed))
                         app.unregisterActivityLifecycleCallbacks(lifecycle)
                         clearPending()
                         inputMethod.get()?.let { applicationGlass?.bindInputMethod(it) }
@@ -503,13 +538,13 @@ class HookEntry : XposedModule() {
         }
         lifecycle = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(current: Activity, state: Bundle?) {
-                activity = WeakReference(current)
+                pendingApplicationActivity = WeakReference(current)
                 start()
             }
 
             override fun onActivityPostResumed(current: Activity) {
                 if (applicationGlass == null && !waitingForUnlock) {
-                    activity = WeakReference(current)
+                    pendingApplicationActivity = WeakReference(current)
                     start()
                 }
             }
@@ -531,6 +566,7 @@ class HookEntry : XposedModule() {
             if (running == null) start() else runCatching { running.bindInputMethod(service) }
                 .onFailure { log("GLASS_APP_INPUT_METHOD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}") }
         }
+        if (resumeWaiting) start()
         log("GLASS_APP_SCOPE_READY ${app.packageName} process=$process build=${BuildConfig.VERSION_CODE}")
     }
 

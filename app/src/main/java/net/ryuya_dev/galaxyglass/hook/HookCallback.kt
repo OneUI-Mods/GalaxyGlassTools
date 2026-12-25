@@ -3,7 +3,7 @@ package net.ryuya_dev.galaxyglass.hook
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 
-/** Before/after callbacks with the same failure isolation as the Java adapter. */
+/** Java アダプターと同じ例外分離を適用した前後コールバック。 */
 abstract class HookCallback {
     @Throws(Throwable::class) protected open fun beforeHookedMethod(param: MethodHookParam) {}
 
@@ -80,7 +80,7 @@ abstract class HookCallback {
         return param.result
     }
 
-    class Unhook(private val handle: XposedInterface.HookHandle) {
+    class Unhook(private val handle: net.ryuya_dev.galaxyglass.ModernHook.Handle) {
         fun unhook() {
             handle.unhook()
         }

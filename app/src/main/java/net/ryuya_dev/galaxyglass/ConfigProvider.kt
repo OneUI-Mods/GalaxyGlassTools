@@ -87,31 +87,37 @@ class ConfigProvider : ContentProvider() {
         const val PREFS = "modes"
         const val GUARD_RESET_EPOCH = "guard_reset_epoch"
         const val METHOD_GUARD_STATE = "guard_state"
-        private val guardResetLock = Any()
+        private val resetWorker = BackgroundExecutors.serial("GlassGuardReset")
         private val STATUS = setOf("OFF", "READY", "DRAWN", "CRASH_GUARD", "UNSUPPORTED",
             "FOUND", "NATIVE_BLUR", "REFRACTED")
 
-        /** GUI からクラッシュ保護解除エポックを同期永続化（`commit()`）し、各ホストの次回起動時にブロックを解除させる。 */
-        fun resetCrashGuard(context: Context): Long {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val nextEpoch = synchronized(guardResetLock) {
-                val prev = prefs.getLong(GUARD_RESET_EPOCH, 0L)
-                val next = maxOf(System.currentTimeMillis(), prev + 1L)
-                prefs.edit().putLong(GUARD_RESET_EPOCH, next).commit()
-                next
+        /** 解除時刻と表示状態を直列で保存し、両方が成功したときだけ変更を通知する。 */
+        fun resetCrashGuard(context: Context, complete: (Boolean) -> Unit) {
+            val app = context.applicationContext
+            resetWorker.execute {
+                val success = runCatching { saveGuardReset(app) }.getOrDefault(false)
+                app.mainExecutor.execute { complete(success) }
             }
-            val statusPrefs = context.getSharedPreferences("host_status", Context.MODE_PRIVATE)
-            val editor = statusPrefs.edit()
-            var clearedAny = false
-            for ((key, value) in statusPrefs.all) {
-                if (key.endsWith(".state") && value == "CRASH_GUARD") {
-                    editor.remove(key)
-                    clearedAny = true
-                }
-            }
-            if (clearedAny) editor.commit()
-            context.contentResolver.notifyChange(URI, null)
-            return nextEpoch
+        }
+
+        internal fun commitGuardReset(epoch: () -> Boolean, statuses: () -> Boolean): Boolean =
+            epoch() && statuses()
+
+        private fun saveGuardReset(app: Context): Boolean {
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val next = maxOf(System.currentTimeMillis(), prefs.getLong(GUARD_RESET_EPOCH, 0L) + 1L)
+            val saved = commitGuardReset(
+                { prefs.edit().putLong(GUARD_RESET_EPOCH, next).commit() },
+                {
+                    val statuses = app.getSharedPreferences("host_status", Context.MODE_PRIVATE)
+                    val keys = statuses.all.filter { (key, value) ->
+                        key.endsWith(".state") && value == "CRASH_GUARD"
+                    }.keys
+                    keys.isEmpty() || statuses.edit().apply { keys.forEach { remove(it) } }.commit()
+                },
+            )
+            if (saved) app.contentResolver.notifyChange(URI, null)
+            return saved
         }
 
         /** ホスト側から最新のクラッシュ保護解除エポックを不安定クライアント経由で取得する。 */

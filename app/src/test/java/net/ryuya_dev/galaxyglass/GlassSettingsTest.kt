@@ -20,6 +20,24 @@ class GlassSettingsTest {
     }
 
     @Test
+    fun migrationPreservesAbsentLockScreenAndExplicitFalse() {
+        val lock = GlassAppearance.LOCK_SCREEN
+        val system = GlassAppearance.SYSTEM_SURFACES
+        fun migrate(incoming: Map<String, Boolean>, saved: Map<String, Boolean> = emptyMap()): Boolean {
+            val merged = saved.toMutableMap()
+            for (key in GlassSettings.homeKeys) {
+                if (GlassSettings.shouldImportSetting(merged.containsKey(key), incoming.containsKey(key))) {
+                    merged[key] = incoming.getValue(key)
+                }
+            }
+            return GlassSettings.resolveHomeSetting(preferences(*merged.toList().toTypedArray()), lock)
+        }
+        assertTrue(migrate(mapOf(system to true)))
+        assertFalse(migrate(mapOf(system to true, lock to false)))
+        assertTrue(migrate(mapOf(lock to false), mapOf(lock to true)))
+    }
+
+    @Test
     fun unsetLockScreenInheritsEnabledSystemSurfaces() {
         val prefs = preferences(GlassAppearance.SYSTEM_SURFACES to true)
         assertTrue(GlassSettings.resolveHomeSetting(prefs, GlassAppearance.LOCK_SCREEN))

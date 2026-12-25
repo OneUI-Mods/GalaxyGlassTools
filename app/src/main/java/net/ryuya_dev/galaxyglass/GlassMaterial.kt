@@ -57,10 +57,10 @@ internal data class GlassAppearance(
             volume = config.getBoolean(VOLUME),
             volumeTheme = config.getInt("volume"),
             systemSurfaces = config.getBoolean(SYSTEM_SURFACES),
-            lockScreen = config.getBoolean(LOCK_SCREEN),
+            lockScreen = config.getBoolean(LOCK_SCREEN, config.getBoolean(SYSTEM_SURFACES)),
         )
 
-        // UIKit rounds its normalized value to the nearest twentieth.
+        // UIKit の正規化値は 20 分の 1 単位に丸める。
         fun tintPercent(value: Int): Int = ((value.coerceIn(0, 100) + 2) / 5) * 5
 
         fun lockScreenEnabled(prefs: SharedPreferences) =
@@ -68,7 +68,7 @@ internal data class GlassAppearance(
     }
 }
 
-/** Rim and surface lighting shared by the preview and the three host adapters. */
+/** プレビューと三つのホストで共用する輪郭と表面の照明。 */
 internal class GlassMaterial(private val density: Float) {
     enum class Profile {
         STANDARD, QUICK_CONTROL, QUICK_GROUP, QUICK_SLIDER, NOTIFICATION, VOLUME, SYSTEM_SURFACE, POWER_ACTION,
@@ -160,11 +160,11 @@ internal class GlassMaterial(private val density: Float) {
             GlassLightingRuntime.gradients(code, lighting.width, lighting.height, lighting.strength,
                 lighting.dark, lighting.tint, lighting.profile)
         }
-        // A single line follows the native corner curve just inside the clip.
+        // クリップのすぐ内側に標準の角の曲線に沿って一本の線を描く。
         val lineWidth = (0.54f + strength * 0.0032f) * density
         val inset = lineWidth * 0.64f
         if (contour != null) {
-            // The caller supplies the native outline in unit coordinates.
+            // 呼び出し側から正規化座標で標準の輪郭を受け取る。
             contourTransform.setScale(width - 2f * inset, height - 2f * inset)
             contourTransform.postTranslate(inset, inset)
             outline.set(contour)

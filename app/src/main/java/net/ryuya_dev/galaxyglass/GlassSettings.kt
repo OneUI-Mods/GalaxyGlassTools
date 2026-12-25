@@ -16,6 +16,8 @@ internal object GlassSettings {
     val homeKeys = listOf(GlassAppearance.QUICK, GlassAppearance.NOTIFICATIONS, GlassAppearance.HOME,
         GlassAppearance.VOLUME, GlassAppearance.SYSTEM_SURFACES, GlassAppearance.LOCK_SCREEN)
 
+    internal fun shouldImportSetting(saved: Boolean, supplied: Boolean) = !saved && supplied
+
     @Synchronized
     fun migrate(context: Context) {
         val prefs = context.getSharedPreferences(ConfigProvider.PREFS, Context.MODE_PRIVATE)
@@ -23,7 +25,9 @@ internal object GlassSettings {
             legacy(context, HOME_ID, HOME_CERT)?.let { incoming ->
                 val change = prefs.edit()
                 for (key in homeKeys) {
-                    if (!prefs.contains(key)) change.putBoolean(key, incoming.getBoolean(key))
+                    if (shouldImportSetting(prefs.contains(key), incoming.containsKey(key))) {
+                        change.putBoolean(key, incoming.getBoolean(key))
+                    }
                 }
                 for (key in listOf(GlassAppearance.STRENGTH, GlassAppearance.TINT, "volume")) {
                     if (!prefs.contains(key) && incoming.containsKey(key)) change.putInt(key, incoming.getInt(key))
@@ -34,7 +38,8 @@ internal object GlassSettings {
         if (!prefs.getBoolean(CAPTURE_IMPORTED, false)) {
             legacy(context, CAPTURE_ID, CAPTURE_CERT)?.let { incoming ->
                 val change = prefs.edit()
-                if (!prefs.contains(GlassTargets.CAPTURE_SETTING)) {
+                if (shouldImportSetting(prefs.contains(GlassTargets.CAPTURE_SETTING),
+                        incoming.containsKey(GlassTargets.CAPTURE_SETTING))) {
                     change.putBoolean(GlassTargets.CAPTURE_SETTING, incoming.getBoolean(GlassTargets.CAPTURE_SETTING))
                 }
                 change.putBoolean(CAPTURE_IMPORTED, true).apply()

@@ -22,6 +22,59 @@ class GenerationStoreAndRuntimeCacheTest {
     }
 
     @Test
+    fun corruptBindingsAndFeatureClaimsRecoverInTheSameGeneration() = withTempDir { dir ->
+        val store = GenerationStore(dir)
+        val key = "same-generation"
+        val file = File(dir, GenerationStore.digest(key) + ".bin")
+        file.writeText("corrupt")
+        assertNull(store.readExisting(key))
+        assertEquals("ready", store.readOrExplore(key) { mapOf("a" to "b") }.state)
+        assertEquals("b", store.readExisting(key)?.bindings?.get("a"))
+        file.writeBytes(file.readBytes().take(9).toByteArray())
+        val claim = store.beginExternal(key)
+        assertNotNull(claim.token)
+        assertTrue(store.finishExternal(key, claim.token!!, GenerationStore.Result("ready", mapOf("a" to "c"))))
+        assertEquals("c", store.readExisting(key)?.bindings?.get("a"))
+    }
+
+    @Test
+    fun storageFailureAndLinkageErrorsAreContainedAtTheWorkerBoundary() = withTempDir { dir ->
+        val invalid = File(dir, "not-a-directory").apply { writeText("x") }
+        val failures = mutableListOf<Throwable>()
+        val events = mutableListOf<String>()
+        fun refresh(load: () -> GenerationStore.Result) {
+            DexKitProvider.refreshGeneration(load, { events += it.state }, { events += "notify" }, { failures += it })
+        }
+        refresh { GenerationStore(invalid).readOrExplore("generation") { error("探索を開始しない") } }
+        refresh { throw UnsatisfiedLinkError() }
+        refresh { GenerationStore.Result("ready") }
+        assertEquals(listOf("failed", "notify", "failed", "notify", "ready", "notify"), events)
+        assertEquals(2, failures.size)
+        assertTrue(failures[0] is IllegalStateException)
+        assertTrue(failures[1] is LinkageError)
+    }
+
+    @Test
+    fun mainThreadDefersProviderAccessBeforeContextIsRequired() {
+        val check = DexRuntimeCache.mainThreadCheck
+        val worker = DexRuntimeCache.workerOverride
+        val queued = mutableListOf<Runnable>()
+        try {
+            DexRuntimeCache.clearForTest()
+            DexRuntimeCache.mainThreadCheck = { true }
+            DexRuntimeCache.workerOverride = Executor { queued += it }
+            assertNull(DexRuntimeCache.queryOrWarmup("apk", "glass-quick-tiles-v1") {
+                error("メインスレッドでの探索")
+            })
+            assertEquals(1, queued.size)
+        } finally {
+            DexRuntimeCache.clearForTest()
+            DexRuntimeCache.workerOverride = worker
+            DexRuntimeCache.mainThreadCheck = check
+        }
+    }
+
+    @Test
     fun interruptedEntriesRecoverUpToLimitThenBecomeTerminal() = withTempDir { dir ->
         val store = GenerationStore(dir, maxInterruptedAttempts = 3)
         try {

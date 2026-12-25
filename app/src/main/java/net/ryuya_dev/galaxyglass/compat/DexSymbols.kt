@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxyglass.compat
 
 import net.ryuya_dev.galaxyglass.BuildConfig
+import net.ryuya_dev.galaxyglass.BackgroundExecutors
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -58,6 +59,7 @@ object DexSymbols {
     @Volatile private var configured = false
     @Volatile private var prepared = false
     @Volatile private var reviewedHost = false
+    private val worker = BackgroundExecutors.serial("GlassDexSymbols", daemon = true)
     private val waiting = mutableListOf<() -> Unit>()
     private var attachedObserver: Pair<Context, ContentObserver>? = null
 
@@ -71,6 +73,8 @@ object DexSymbols {
     fun cancelPendingPreparation() {
         detachObserver()
         synchronized(waiting) { waiting.clear() }
+        worker.shutdownNow()
+        DexRuntimeCache.retire()
     }
 
     /** 未検証のホストではメインスレッドを塞がずに検証結果を待つ。 */
@@ -160,60 +164,68 @@ object DexSymbols {
         }
         snapshot = Snapshot(snapshot.epoch + 1, initial)
         val uri = Uri.parse("content://${DexKitConfig.MODULE_ID}.dexkit/ready")
-        fun read(): Boolean =
-            try {
-                val result =
-                    DexRuntimeCache.callUnstableProvider(
-                        context,
-                        uri,
-                        "bindings",
-                        context.packageName,
-                        null,
-                    )
-                if (result?.getInt("moduleVersion") != BuildConfig.VERSION_CODE ||
-                    !result.getBoolean("ready")
-                ) false
-                else {
-                    val bytes = result.getByteArray("snapshot") ?: return false
-                    val raw = GenerationStore.decode(bytes).bindings
-                    val packages = raw.keys.map { it.substringBefore('|') }.distinct()
-                    val groups = packages.map { pkg ->
-                        val values =
-                            raw.filterKeys { it.startsWith("$pkg|") }
-                                .mapKeys { it.key.substringAfter('|') }
-                        val paths =
-                            (0 until (values["paths.count"]?.toInt() ?: 0)).map {
-                                checkNotNull(values["paths.$it"])
-                            }
-                        // 検証済み標準 APK の契約は探索結果の欠落で上書きしない。
-                        if (paths in reviewedStock) Group(paths, emptyMap(), reviewedStock = true)
-                        else Group(paths, values.filterKeys {
-                            it.startsWith("C:") || it.startsWith("M:") || it.startsWith("F:")
-                        })
+        val main = Handler(Looper.getMainLooper())
+        var reading = false
+        var changed = false
+        val observer = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) {
+                if (attachedObserver?.second !== this) return
+                if (reading) {
+                    changed = true
+                    return
+                }
+                reading = true
+                worker.execute {
+                    var groups: List<Group>? = null
+                    BackgroundExecutors.protect({ error ->
+                        android.util.Log.w("GalaxyGlassTools", "DEX_BINDINGS_FAILED ${error.javaClass.simpleName}")
+                    }) {
+                        groups = readGroups(context, uri, reviewedStock)
                     }
-                    snapshot = Snapshot(snapshot.epoch + 1, groups)
-                    val actions =
-                        synchronized(waiting) {
+                    val resolved = groups
+                    main.post {
+                        // 退避後の旧世代からフックを登録しない。
+                        if (attachedObserver?.second !== this) return@post
+                        reading = false
+                        if (resolved == null) {
+                            if (changed) {
+                                changed = false
+                                onChange(false)
+                            }
+                            return@post
+                        }
+                        snapshot = Snapshot(snapshot.epoch + 1, resolved)
+                        val actions = synchronized(waiting) {
                             prepared = true
                             waiting.toList().also { waiting.clear() }
                         }
-                    val main = Handler(Looper.getMainLooper())
-                    actions.forEach { main.post(it) }
-                    true
-                }
-            } catch (_: Exception) {
-                false
-            }
-        if (!read()) {
-            val observer =
-                object : ContentObserver(Handler(Looper.getMainLooper())) {
-                    override fun onChange(selfChange: Boolean) {
-                        if (read()) detachObserver()
+                        detachObserver()
+                        actions.forEach { it() }
                     }
                 }
-            attachedObserver = context to observer
-            context.contentResolver.registerContentObserver(uri, false, observer)
-            if (read()) detachObserver()
+            }
+        }
+        // 初回取得より先に監視を開始し、取得と登録の間の完了通知を失わないようにする。
+        context.contentResolver.registerContentObserver(uri, false, observer)
+        attachedObserver = context to observer
+        observer.onChange(false)
+    }
+
+    private fun readGroups(context: Context, uri: Uri, reviewedStock: Set<List<String>>): List<Group>? {
+        val result = DexRuntimeCache.callUnstableProvider(context, uri, "bindings", context.packageName, null)
+        if (result?.getInt("moduleVersion") != BuildConfig.VERSION_CODE || !result.getBoolean("ready")) return null
+        val raw = GenerationStore.decode(result.getByteArray("snapshot") ?: return null).bindings
+        val packages = linkedMapOf<String, MutableMap<String, String?>>()
+        for ((key, value) in raw) {
+            packages.getOrPut(key.substringBefore('|')) { linkedMapOf() }[key.substringAfter('|')] = value
+        }
+        return packages.values.map { values ->
+            val paths = DexRuntimeCache.list(values, "paths")
+            // 検証済み標準 APK の契約は探索結果の欠落で上書きしない。
+            if (paths in reviewedStock) Group(paths, emptyMap(), reviewedStock = true)
+            else Group(paths, values.filterKeys {
+                it.startsWith("C:") || it.startsWith("M:") || it.startsWith("F:")
+            })
         }
     }
 

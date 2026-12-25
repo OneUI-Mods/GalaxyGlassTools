@@ -69,6 +69,3 @@
 # compileOnly 依存および推移的ライブラリに対する警告抑止
 -dontwarn io.github.libxposed.**
 -dontwarn org.luckypray.dexkit.**
--dontwarn org.jf.**
--dontwarn com.google.common.**
--dontwarn javax.annotation.**

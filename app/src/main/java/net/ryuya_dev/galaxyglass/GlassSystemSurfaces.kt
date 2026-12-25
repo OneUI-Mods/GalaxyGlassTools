@@ -27,7 +27,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
-/** Adds glass to identified SystemUI plates as their owning layout is inflated. */
+/** レイアウト生成時に対象の SystemUI プレートにガラス効果を追加する。 */
 @RequiresApi(33)
 internal class GlassSystemSurfaces(
     private val app: Application,
@@ -69,10 +69,6 @@ internal class GlassSystemSurfaces(
     private val hiddenPipMenu = if (canUseShadeBackdrop) runCatching { HiddenPipMenuSurface(loader) }
         .onFailure { HookEntry.log("GLASS_PIP_EMPTY_MENU_UNAVAILABLE ${it.javaClass.simpleName}") }
         .getOrNull() else null
-    private val blurRadiusField = runCatching {
-        DexSymbols.findClass("com.android.internal.policy.PhoneWindow")
-            .getDeclaredField("mBackgroundBlurRadius").apply { isAccessible = true }
-    }.getOrNull()
 
     init {
         check(catalog.isNotEmpty()) { "No SystemUI glass anchors resolved" }
@@ -142,7 +138,8 @@ internal class GlassSystemSurfaces(
         for (item in (state.getOrNull(0) as? Array<*>).orEmpty()) {
             val pair = item as? Array<*> ?: continue
             val view = (pair.getOrNull(0) as? WeakReference<*>)?.get() as? View ?: continue
-            known[pair.getOrNull(1)]?.let { observe(view, it) }
+            val name = pair.getOrNull(1) as? String ?: continue
+            (known[name] ?: GlassSystemCatalog.popupSurface(name))?.let { observe(view, it) }
         }
         for (item in (state.getOrNull(1) as? Array<*>).orEmpty()) {
             val window = (item as? WeakReference<*>)?.get() as? Window ?: continue
@@ -248,9 +245,9 @@ internal class GlassSystemSurfaces(
                     safely(name) {
                         val popup = chain.thisObject as ListPopupWindow
                         val list = popup.listView ?: return@safely
-                        // Samsung mounts the editor's per-view blur on the ListView itself.
+                        // Samsung は編集画面のビュー単位のぼかしを ListView 自体に設定する。
                         val plate = if (quickEditor) list else findPopupPlate(list) ?: list
-                        observePopup(plate, name, keepFill = quickEditor)
+                        observePopup(plate, name)
                     }
                     result
                 }
@@ -286,10 +283,8 @@ internal class GlassSystemSurfaces(
             background !is ColorDrawable || background.color ushr 24 != 0
         }
 
-    private fun observePopup(view: View, name: String, keepFill: Boolean = false) {
-        val target = GlassSystemCatalog.Target(0, 22, keepFill = keepFill)
-        observe(view, GlassSystemCatalog.Surface(name, listOf(target), dialog = false, lockScreen = false,
-            notificationControls = null))
+    private fun observePopup(view: View, name: String) {
+        GlassSystemCatalog.popupSurface(name)?.let { observe(view, it) }
     }
 
     private data class Refraction(val name: String, val effect: GlassSystemSurfaceEffect, val media: Boolean)
@@ -466,7 +461,7 @@ internal class GlassSystemSurfaces(
         private val hasPipButtons = spec.targets.any { it.pipButton }
         private val isPipMenu = spec.name == "pip_menu" || spec.name == "sem_pip_menu"
         private var pipProgress: GlassPipProgress? = null
-        // Shell can show the menu before its controller and container are ready. Retry on later frames.
+        // 制御部とコンテナの準備前にメニューが開いたときは後続フレームで再試行する。
         private var pipProgressAttempts = 0
         private var checkedPipUnlock = false
 
@@ -568,7 +563,7 @@ internal class GlassSystemSurfaces(
             val root = view.get() ?: return@safely
             if (hasPipButtons && !checkedPipUnlock && !unlocked() && !lockScreenVisible() &&
                 root.width > 0 && root.isShown && screenOn()) {
-                // A SystemUI reload can keep the device unlocked without sending USER_PRESENT again.
+                // SystemUI の再読み込み後は USER_PRESENT の再通知なしでロック解除が継続する場合がある。
                 checkedPipUnlock = true
                 refreshUnlock()
             }
@@ -653,13 +648,13 @@ internal class GlassSystemSurfaces(
         }
     }
 
-    /** Uses the stock compositor only on windows whose theme already permits background blur. */
+    /** テーマで背景ぼかしが許可されたウィンドウだけに標準の合成処理を使う。 */
     private inner class DialogBlur {
         private var owner = WeakReference<Window>(null)
         private var appliedRadius = 0
 
         fun apply(window: Window, strength: Int): Boolean {
-            val radiusField = blurRadiusField ?: return false
+            val radiusField = WindowBlurRadius.field(window.javaClass) ?: return false
             val old = owner.get()
             if (old !== window) restore()
             val windowManager = window.context.getSystemService(WindowManager::class.java)
@@ -686,7 +681,7 @@ internal class GlassSystemSurfaces(
         fun restore() {
             val window = owner.get()
             owner.clear()
-            if (window != null && appliedRadius > 0 && blurRadiusField?.getInt(window) == appliedRadius) {
+            if (window != null && appliedRadius > 0 && WindowBlurRadius.field(window.javaClass)?.getInt(window) == appliedRadius) {
                 window.setBackgroundBlurRadius(0)
             }
             appliedRadius = 0

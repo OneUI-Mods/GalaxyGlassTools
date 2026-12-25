@@ -11,8 +11,10 @@ import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Fixed, module-owned target list. External callers cannot supply APK paths or queries. */
+/** 探索対象はモジュール側の固定リストから選び、外部指定のパスやクエリを使用しない。 */
 class DexKitProvider : ContentProvider() {
+    private data class Target(val pkg: String, val generation: String, val files: List<File>)
+    private var compressed: Pair<List<String>, ByteArray>? = null
     private val worker = BackgroundExecutors.serial("DexKitFirstStartup")
     private val results = ConcurrentHashMap<String, Pair<String, GenerationStore.Result>>()
     private val pending = ConcurrentHashMap.newKeySet<String>()
@@ -20,7 +22,9 @@ class DexKitProvider : ContentProvider() {
 
     override fun onCreate(): Boolean {
         // メインスレッド起動を阻害しないよう、初期リフレッシュと旧世代 GC はバックグラウンドで非同期実行する。
-        worker.execute { refresh() }
+        worker.execute {
+            BackgroundExecutors.protect(::reportFailure) { refresh() }
+        }
         return true
     }
 
@@ -50,57 +54,67 @@ class DexKitProvider : ContentProvider() {
             key to paths
         } catch (_: Exception) {
             null
+        } catch (_: LinkageError) {
+            null
         }
 
-    private fun refresh() {
-        val activeTargets = DexKitConfig.targetPackagesForSdk(Build.VERSION.SDK_INT)
-        for (pkg in DexKitConfig.TARGETS) {
-            if (pkg !in activeTargets) continue
-            val (generation, files) = identity(pkg) ?: continue
-            if (results[pkg]?.first == generation || generation in pending) continue
-            val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
-            val cached = store.readExisting(generation)
-            if (cached != null) {
-                results[pkg] = generation to cached
-                store.pruneExcept(setOf(generation))
-                continue
-            }
-            if (!pending.add(generation)) continue
-            worker.execute {
-                try {
-                    val result =
-                        store.readOrExplore(generation) {
+    private fun reportFailure(error: Throwable) {
+        android.util.Log.w("GalaxyGlassTools", "DEXKIT_REFRESH_FAILED ${error.javaClass.simpleName}")
+    }
+
+    private fun refresh(): List<Target> {
+        val targets = DexKitConfig.targetPackagesForSdk(Build.VERSION.SDK_INT).mapNotNull { pkg ->
+            identity(pkg)?.let { (generation, files) -> Target(pkg, generation, files) }
+        }
+        val batch = targets.filter { results[it.pkg]?.first != it.generation && pending.add(it.generation) }
+        if (batch.isNotEmpty()) worker.execute {
+            // 永続キャッシュだけで揃う場合は JSON 自体を読み込まない。
+            val profiles by lazy(LazyThreadSafetyMode.NONE) { catalog().getJSONArray("profiles") }
+            for ((pkg, generation, files) in batch) {
+                refreshGeneration(
+                    load = {
+                        val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
+                        val result = store.readExisting(generation) ?: store.readOrExplore(generation) {
                             discoveryStarts.incrementAndGet()
-                            val profiles = selectProfilesForPackage(
-                                catalog().getJSONArray("profiles"),
-                                pkg,
-                                Build.VERSION.SDK_INT,
-                            )
-                            val output = linkedMapOf<String, String?>()
-                            check(profiles.isNotEmpty()) { "No reviewed Android profile" }
-                            for (profile in profiles) {
-                                // 対象パッケージの実 APK に対してクラス存在・構造契約ベースで解決する。
-                                val resolved = DexKitEngine.explore(files.first(), profile)
-                                for ((key, value) in resolved) {
-                                    if (!output.containsKey(key)) output[key] = value
-                                    else if (output[key] != value) output[key] = null
-                                }
-                            }
-                            output
+                            val selected = selectProfilesForPackage(profiles, pkg, Build.VERSION.SDK_INT)
+                            DexKitEngine.explore(files.first(), selected)
                         }
-                    results[pkg] = generation to result
-                    store.pruneExcept(setOf(generation))
-                    context!!
-                        .contentResolver
-                        .notifyChange(
-                            Uri.parse("content://${context!!.packageName}.dexkit/ready"),
-                            null,
-                        )
-                } finally {
-                    pending.remove(generation)
-                }
+                        store.pruneExcept(setOf(generation))
+                        result
+                    },
+                    publish = { results[pkg] = generation to it },
+                    complete = {
+                        pending.remove(generation)
+                        val app = requireNotNull(context)
+                        app.contentResolver.notifyChange(Uri.parse("content://${app.packageName}.dexkit/ready"), null)
+                    },
+                    failure = ::reportFailure,
+                )
             }
         }
+        return targets
+    }
+
+    @Synchronized
+    private fun snapshot(targets: List<Target>): ByteArray? {
+        val generations = targets.map { it.generation }
+        compressed?.takeIf { it.first == generations }?.let { return it.second }
+        val ready = targets.map { target ->
+            results[target.pkg]?.takeIf { it.first == target.generation }?.second ?: return null
+        }
+        val merged = linkedMapOf<String, String?>()
+        for ((index, target) in targets.withIndex()) {
+            val pkg = target.pkg
+            val result = ready[index]
+            val data = if (result.state == "ready") result.bindings
+                else DexKitConfig.CLASSES_BY_TARGET[pkg].orEmpty().associate { "C:$it" to null }
+            DexRuntimeCache.putList(merged, "$pkg|paths", target.files.map { it.path })
+            for ((key, value) in data) merged["$pkg|$key"] = value
+        }
+        val bytes = GenerationStore.encode(GenerationStore.Result("ready", merged))
+        check(bytes.size <= 512 * 1024) { "Binding bundle too large" }
+        compressed = generations to bytes
+        return bytes
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -130,36 +144,15 @@ class DexKitProvider : ContentProvider() {
             "Host UID mismatch"
         }
         if (method.startsWith("feature_")) return feature(method, checkNotNull(extras))
-        refresh()
-        val merged = linkedMapOf<String, String?>()
-        var ready = true
-        val activeTargets = DexKitConfig.targetPackagesForSdk(Build.VERSION.SDK_INT)
-        for (pkg in DexKitConfig.TARGETS) {
-            if (pkg !in activeTargets) continue
-            val expected = identity(pkg) ?: continue
-            val result = results[pkg]
-            if (result == null || result.first != expected.first) {
-                ready = false
-                continue
-            }
-            val data =
-                if (result.second.state == "ready") result.second.bindings
-                else DexKitConfig.CLASSES_BY_TARGET[pkg].orEmpty().associate { "C:$it" to null }
-            DexRuntimeCache.putList(merged, "$pkg|paths", expected.second.map { it.path })
-            for ((key, value) in data) merged["$pkg|$key"] = value
-        }
+        val bytes = snapshot(refresh())
         return Bundle().apply {
             putInt("moduleVersion", BuildConfig.VERSION_CODE)
-            putBoolean("ready", ready)
-            if (ready) {
-                val bytes = GenerationStore.encode(GenerationStore.Result("ready", merged))
-                check(bytes.size <= 512 * 1024) { "Binding bundle too large" }
-                putByteArray("snapshot", bytes)
-            }
+            putBoolean("ready", bytes != null)
+            if (bytes != null) putByteArray("snapshot", bytes)
         }
     }
 
-    /** Only fixed feature families and installed target APK paths can own a cache entry. */
+    /** 許可済みの機能とインストール済みの対象 APK だけに探索を許可する。 */
     private fun feature(method: String, request: Bundle): Bundle {
         val rule = checkNotNull(request.getString("rule"))
         require(rule.length <= 4096 && DexKitConfig.FEATURE_PREFIXES.any { rule.startsWith(it) }) {
@@ -173,29 +166,31 @@ class DexKitProvider : ContentProvider() {
         val source =
             sources.singleOrNull { (_, _, files) -> files.any { it.path == apk } }
                 ?: throw SecurityException("Feature APK is not an installed target")
-        val store = GenerationStore(File(context!!.filesDir, "dexkit-features/${source.first}"))
-        store.pruneForBaseGeneration(source.second)
         val generation = source.second + "|feature=" + rule
-        return Bundle().apply {
+        val response = Bundle()
+        BackgroundExecutors.protect({ error ->
+            reportFailure(error)
+            response.clear()
+            if (method == "feature_begin") {
+                response.putByteArray("snapshot", GenerationStore.encode(GenerationStore.Result("failed")))
+            } else response.putBoolean("saved", false)
+        }) {
+            val store = GenerationStore(File(context!!.filesDir, "dexkit-features/${source.first}"))
+            store.pruneForBaseGeneration(source.second)
             if (method == "feature_begin") {
                 val claim = store.beginExternal(generation)
-                claim.token?.let { putString("token", it) }
                 val bytes = GenerationStore.encode(claim.result)
                 check(bytes.size <= 512 * 1024)
-                putByteArray("snapshot", bytes)
+                claim.token?.let { response.putString("token", it) }
+                response.putByteArray("snapshot", bytes)
             } else {
                 val bytes = checkNotNull(request.getByteArray("snapshot"))
                 require(bytes.size <= 512 * 1024)
-                putBoolean(
-                    "saved",
-                    store.finishExternal(
-                        generation,
-                        checkNotNull(request.getString("token")),
-                        GenerationStore.decode(bytes),
-                    ),
-                )
+                val token = checkNotNull(request.getString("token"))
+                response.putBoolean("saved", store.finishExternal(generation, token, GenerationStore.decode(bytes)))
             }
         }
+        return response
     }
 
     override fun query(
@@ -222,6 +217,22 @@ class DexKitProvider : ContentProvider() {
     ): Int = throw UnsupportedOperationException()
 
     companion object {
+        /** 保存やロックに失敗しても、終端状態の公開後に待機側を一度だけ起こす。 */
+        internal fun refreshGeneration(
+            load: () -> GenerationStore.Result,
+            publish: (GenerationStore.Result) -> Unit,
+            complete: () -> Unit,
+            failure: (Throwable) -> Unit,
+        ) {
+            try {
+                var result = GenerationStore.Result("failed")
+                BackgroundExecutors.protect(failure) { result = load() }
+                publish(result)
+            } finally {
+                BackgroundExecutors.protect(failure, complete)
+            }
+        }
+
         /** 世代識別キーを `|` 区切り欠落なく構築する純粋関数。 */
         internal fun buildIdentityKey(
             schema: Int,

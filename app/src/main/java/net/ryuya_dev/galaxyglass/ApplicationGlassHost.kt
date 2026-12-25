@@ -50,7 +50,19 @@ import android.widget.Toolbar
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
-/** Adds glass to app controls and the visible system-bar areas. */
+/** 該当しない型も記録し、同じ親クラス列の走査を繰り返さない。 */
+internal class ViewRoleCache(private val lookup: (String) -> Int?) {
+    private val roles = mutableMapOf<Class<*>, Int?>()
+
+    fun resolve(type: Class<*>): Int? {
+        if (!roles.containsKey(type)) {
+            roles[type] = generateSequence(type) { it.superclass }.firstNotNullOfOrNull { lookup(it.name) }
+        }
+        return roles[type]
+    }
+}
+
+/** アプリの操作部と表示中のシステムバー領域にガラス効果を適用する。 */
 internal class ApplicationGlassHost(
     private val app: Application,
     private val prefs: SharedPreferences,
@@ -61,13 +73,9 @@ internal class ApplicationGlassHost(
     private val power = app.getSystemService(PowerManager::class.java)
     private val views = WeakHashMap<View, WindowBinding>()
     private val uninstallDialogs = WeakHashMap<Dialog, WeakReference<Activity>>()
-    private val windowBlurRadius by lazy {
-        runCatching { Window::class.java.getDeclaredField("mBackgroundBlurRadius").apply { isAccessible = true } }
-            .getOrNull()
-    }
     private val samsungViewBlur by lazy { runCatching { SamsungViewBlur() }.getOrNull() }
     private val activityWindows = WeakHashMap<Activity, WeakReference<View>>()
-    private val rolesByType = mutableMapOf<Class<*>, Int?>()
+    private val rolesByType = ViewRoleCache(COMMON_WIDGETS::get)
     private val acceptsWrappedBackground = mutableMapOf<Class<*>, Boolean>()
     private val plateNames = ApplicationGlassTargets.plates(app.packageName) + ApplicationGlassTargets.sheetPlates
     private val inputMethodPlateNames = ApplicationGlassTargets.inputMethodPlates(app.packageName)
@@ -91,6 +99,8 @@ internal class ApplicationGlassHost(
     private val composeMethods = mutableSetOf<java.lang.reflect.Method>()
     private val composeCorners = FloatArray(8)
     private var inputMethod = WeakReference<InputMethodService>(null)
+    private val guardWorker = BackgroundExecutors.serial("GlassApplicationGuard")
+    private var guardPending = false
     private var guardStarted = false
     private var blocked = false
     private var healthyDeadline = 0L
@@ -110,7 +120,8 @@ internal class ApplicationGlassHost(
         }
     }
 
-    fun canRetire(): Boolean = inputMethod.get()?.isInputViewShown != true &&
+    fun canRetire(): Boolean = !guardPending && GlassHost.isExecutorIdle(guardWorker) &&
+        inputMethod.get()?.isInputViewShown != true &&
         views.snapshotValues().none { it.isOpenUninstallPrompt() }
 
     fun stateForReload(): Array<Any?> = arrayOf(
@@ -126,6 +137,7 @@ internal class ApplicationGlassHost(
 
     fun close() {
         retired = true
+        guardWorker.shutdown()
         main.removeCallbacksAndMessages(null)
         val cleanup = listOf<() -> Unit>(
             { prefs.unregisterOnSharedPreferenceChangeListener(readListener) },
@@ -186,13 +198,14 @@ internal class ApplicationGlassHost(
     }
 
     private fun restore(saved: Array<*>) {
-        guardStarted = saved.getOrNull(4) == true
-        blocked = saved.getOrNull(5) == true
+        val wasBlocked = saved.getOrNull(5) == true
         val deadline = saved.getOrNull(6) as? Long ?: 0L
-        if (guardStarted && !blocked && deadline > 0L) {
-            val guard = CrashGuard.resumeApplicationGlass(app, process)
-            blocked = guard.blocked()
-            if (!blocked) scheduleHealthy(guard, deadline)
+        if (saved.getOrNull(4) == true) {
+            if (wasBlocked || deadline > 0L) {
+                checkGuard(if (wasBlocked) 0L else deadline) {
+                    CrashGuard.resumeApplicationGlass(app, process, wasBlocked)
+                }
+            } else guardStarted = true
         }
         for (item in (saved.getOrNull(7) as? Array<*>).orEmpty()) {
             val values = item as? Array<*> ?: continue
@@ -218,8 +231,13 @@ internal class ApplicationGlassHost(
     private fun scheduleHealthy(guard: CrashGuard, deadline: Long) {
         healthyDeadline = deadline
         main.postAtTime({
+            if (retired) return@postAtTime
             healthyDeadline = 0L
-            guard.healthy()
+            guardWorker.execute {
+                runCatching { guard.healthy() }.onFailure {
+                    HookEntry.log("GLASS_APP_HEALTH_UNAVAILABLE ${it.javaClass.simpleName}")
+                }
+            }
         }, deadline)
     }
 
@@ -260,7 +278,7 @@ internal class ApplicationGlassHost(
         val renderer = runCatching {
             ApplicationComposeChrome(loader, composeMethods, ::composeStrength, ::drawCompose, previous)
         }.getOrElse { error ->
-            // Absence of Compose on a stock View app is normal. Failed restoration is reported.
+            // 通常の View アプリでは Compose がなくても正常なため、復元失敗時だけ報告する。
             if (previous != null) throw error
             return
         }
@@ -462,18 +480,34 @@ internal class ApplicationGlassHost(
     }
 
     private fun ensureGuard(): Boolean {
-        if (!guardStarted) {
-            guardStarted = true
-            val guard = runCatching { CrashGuard.enterApplicationGlass(app, process) }.getOrElse {
-                blocked = true
-                HookEntry.log("GLASS_APP_GUARD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}")
-                return false
+        if (guardStarted) return !blocked
+        if (!retired && !guardPending) checkGuard(0L) { CrashGuard.enterApplicationGlass(app, process) }
+        return false
+    }
+
+    /** 判定中は標準描画を維持し、結果の反映と再描画はメインスレッドで一度だけ行う。 */
+    private fun checkGuard(deadline: Long, check: () -> CrashGuard) {
+        guardPending = true
+        guardWorker.execute {
+            val result = runCatching(check)
+            main.post {
+                if (retired) return@post
+                guardPending = false
+                guardStarted = true
+                val guard = result.getOrElse {
+                    blocked = true
+                    HookEntry.log("GLASS_APP_GUARD_UNAVAILABLE ${app.packageName} ${it.javaClass.simpleName}")
+                    return@post
+                }
+                blocked = guard.blocked()
+                if (blocked) {
+                    HookEntry.log("GLASS_APP_CRASH_GUARD ${app.packageName} process=$process")
+                } else {
+                    scheduleHealthy(guard, if (deadline > 0L) deadline else SystemClock.uptimeMillis() + 90_000L)
+                    updateWindows()
+                }
             }
-            blocked = guard.blocked()
-            if (blocked) HookEntry.log("GLASS_APP_CRASH_GUARD ${app.packageName} process=$process")
-            else scheduleHealthy(guard, SystemClock.uptimeMillis() + 90_000L)
         }
-        return !blocked
     }
 
     private fun secure(params: WindowManager.LayoutParams): Boolean =
@@ -531,10 +565,7 @@ internal class ApplicationGlassHost(
             splitNames[view.id]?.let { return it }
         }
         if (view is Toolbar) return 0
-        return rolesByType.getOrPut(view.javaClass) {
-            generateSequence(view.javaClass as Class<*>?) { it.superclass }
-                .firstNotNullOfOrNull { COMMON_WIDGETS[it.name] }
-        }
+        return rolesByType.resolve(view.javaClass)
     }
 
     private fun safely(action: () -> Unit) {
@@ -660,8 +691,8 @@ internal class ApplicationGlassHost(
         private fun scanBatch(root: View) {
             val dedicated = panel.get()
             var remaining = VIEWS_PER_BATCH
-            // Newly queued children are visited on this same UI-thread pass. A
-            // branch left over from an earlier frame can have moved or gone hidden.
+            // 新たに追加された子要素も同じ UI スレッドの走査で処理する。
+            // 前フレームから残った枝は移動または非表示になっている場合がある。
             var childrenQueuedThisBatch = 0
             val tracing = Trace.isEnabled()
             if (tracing) Trace.beginSection("GalaxyGlassTools scan app controls")
@@ -707,7 +738,7 @@ internal class ApplicationGlassHost(
             val hostedCard = generateSequence(view.javaClass as Class<*>?) { it.superclass }
                 .any { it.name == "androidx.cardview.widget.CardView" }
             val overlay = hostedCard || canvasToolbar
-            // A covariant getter may cast the stored background to its concrete drawable type.
+            // 共変戻り値のゲッターが背景を具体的な Drawable 型へキャストする場合がある。
             if (!overlay && !acceptsWrappedBackground.getOrPut(view.javaClass) {
                     runCatching { view.javaClass.getMethod("getBackground").returnType == Drawable::class.java }
                         .getOrDefault(false)
@@ -747,7 +778,7 @@ internal class ApplicationGlassHost(
         }
 
         private fun updateSystemDialogBlur(dialog: Window, pixels: Int): Int {
-            val radius = windowBlurRadius ?: return 0
+            val radius = WindowBlurRadius.field(dialog.javaClass) ?: return 0
             val current = radius.getInt(dialog)
             if (current != 0 && current != uninstallBlur) return 0
             val value = TypedValue()
@@ -798,7 +829,7 @@ internal class ApplicationGlassHost(
             clearUninstallViewBlur()
             if (uninstallBlur > 0) {
                 val dialog = window.get()
-                if (dialog != null && windowBlurRadius?.getInt(dialog) == uninstallBlur) dialog.setBackgroundBlurRadius(0)
+                if (dialog != null && WindowBlurRadius.field(dialog.javaClass)?.getInt(dialog) == uninstallBlur) dialog.setBackgroundBlurRadius(0)
                 uninstallBlur = 0
             }
             root.get()?.let { root ->
@@ -827,8 +858,8 @@ internal class ApplicationGlassHost(
             restore()
         }
 
-        // Edge-to-edge WebView, game and custom-renderer apps still have Android's
-        // system-bar areas when they run outside immersive mode.
+        // 全画面の WebView、ゲーム、独自描画アプリでも、
+        // 没入モード以外では Android のシステムバー領域が存在する。
         private inner class SystemBarPlate(view: View) : Drawable() {
             private val view = WeakReference(view)
             private val square = FloatArray(8)
@@ -900,7 +931,7 @@ internal class ApplicationGlassHost(
                     projected.set(visible)
                     plateToRoot.mapRect(projected)
                     if (contentRegion.contains(projected) || !plate.shapeForClipping(view, plateShape)) continue
-                    // Respect scrolling and clipping before moving the rounded plate into window coordinates.
+                    // スクロールとクリップを反映したうえで角丸プレートをウィンドウ座標に変換する。
                     plateClip.rewind()
                     plateClip.addRect(visible.left.toFloat(), visible.top.toFloat(), visible.right.toFloat(),
                         visible.bottom.toFloat(), Path.Direction.CW)
@@ -976,7 +1007,7 @@ internal class ApplicationGlassHost(
             fun shapeForClipping(target: View, path: Path): Boolean {
                 val radius = resolveShape(target)
                 val minimum = 6f * app.resources.displayMetrics.density
-                // A rim-only overlay does not fill the region inside its outline.
+                // 縁だけのオーバーレイでは内側を塗りつぶさない。
                 if ((overlay && !canvasToolbar) || shape.width() < minimum || shape.height() < minimum) return false
                 path.rewind()
                 path.addRoundRect(shape.left.toFloat(), shape.top.toFloat(), shape.right.toFloat(),

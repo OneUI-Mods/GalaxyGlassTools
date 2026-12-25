@@ -8,7 +8,11 @@ import android.os.Handler
 import android.os.Looper
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 
-internal class GlassCaptureHost(private val app: Application, private val loader: ClassLoader) {
+internal class GlassCaptureHost(
+    private val app: Application,
+    private val loader: ClassLoader,
+    private val process: String,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = BackgroundExecutors.serial("GlassCaptureConfig")
     private val runtime = GlassCaptureRuntime(app, worker)
@@ -35,8 +39,9 @@ internal class GlassCaptureHost(private val app: Application, private val loader
     fun start(state: Any? = null) {
         toolbar.install(loader)
         toolbar.importState(state)
-        if (Application.getProcessName() == "${GlassTargets.CAPTURE}:screenrecorder" ||
-            Application.getProcessName() == GlassTargets.CAPTURE) installDialogs(dialogs)
+        if (process == "${GlassTargets.CAPTURE}:screenrecorder" || process == GlassTargets.CAPTURE) {
+            installDialogs(dialogs)
+        }
         val config = object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean) = read()
         }
@@ -105,15 +110,34 @@ internal class GlassCaptureHost(private val app: Application, private val loader
 
 internal class GlassCaptureRuntime(val context: Context, private val worker: java.util.concurrent.Executor) {
     private val listeners = mutableListOf<() -> Unit>()
-    var enabled = false
-        private set
+    private val drawing = DrawState(::report)
+    val enabled get() = drawing.enabled
     var strength = 0
         private set
     var tint = GlassAppearance.DEFAULT_TINT
         private set
     val stockTransparency: Float get() = 1.5f - tint / 100f
     val faceTint: Float get() = .35f + 1.3f * tint / 100f
-    private var reported = false
+
+    internal class DrawState(private val report: (String) -> Unit) {
+        var enabled = false
+            private set
+        private var reported = false
+
+        fun update(active: Boolean) {
+            if (enabled == active) return
+            enabled = active
+            reported = false
+            report(if (active) "READY" else "OFF")
+        }
+
+        fun didDraw(): Boolean {
+            if (!enabled || reported) return false
+            reported = true
+            report("DRAWN")
+            return true
+        }
+    }
 
     fun onOptionsChanged(listener: () -> Unit) {
         listeners += listener
@@ -123,22 +147,13 @@ internal class GlassCaptureRuntime(val context: Context, private val worker: jav
         val active = enabled && strength > 0
         val nextTint = GlassAppearance.tintPercent(tint)
         if (this.enabled == active && this.strength == strength && this.tint == nextTint) return
-        val wasActive = this.enabled
-        this.enabled = active
         this.strength = strength
         this.tint = nextTint
-        if (wasActive != active) {
-            reported = false
-            report(if (active) "READY" else "OFF")
-        }
+        drawing.update(active)
         listeners.forEach { it() }
     }
 
-    fun didDraw() {
-        if (reported) return
-        reported = true
-        report("DRAWN")
-    }
+    fun didDraw(): Boolean = drawing.didDraw()
 
     private fun report(state: String) {
         worker.execute { HostStatus.reportFeature(context, GlassTargets.CAPTURE_SETTING, state, "", BuildConfig.VERSION_CODE) }

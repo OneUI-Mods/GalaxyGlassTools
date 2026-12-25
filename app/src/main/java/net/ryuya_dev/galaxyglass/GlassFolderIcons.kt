@@ -18,7 +18,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.min
 
-/** Substitutes a glass plate for the closed folder's baked background. Samsung's mini icons stay separate. */
+/** 閉じたフォルダの背景をガラスに差し替え、Samsung の小アイコンは別に描画する。 */
 internal class GlassFolderIcons(
     loader: ClassLoader,
     private val level: () -> Int,
@@ -80,7 +80,7 @@ internal class GlassFolderIcons(
         check(childPreview.returnType == Bitmap::class.java && getStockComposite.returnType == Drawable::class.java)
         val handles = mutableListOf<ModernHook.Handle>()
         try {
-            // Keep both of the stock inputs before the supplier composites them into one bitmap.
+            // 一枚のビットマップに合成される前に標準の入力を両方保持する。
             ModernHook.deoptimize(build)
             ModernHook.deoptimize(draw)
             handles += ModernHook.aroundMethod(childPreview) { chain ->
@@ -121,7 +121,7 @@ internal class GlassFolderIcons(
                     if (previous == null) folderDraw.remove() else folderDraw.set(previous)
                 }
             }
-            // Calls through Supplier may enter an erased bridge on some launcher builds.
+            // 一部のホームでは Supplier 経由の呼び出しが型消去されたブリッジに入る。
             for (get in getters) {
                 ModernHook.deoptimize(get)
                 handles += ModernHook.aroundMethod(get) { chain ->
@@ -164,7 +164,7 @@ internal class GlassFolderIcons(
         "HOTSEAT" -> Placement.DOCK
         "APPLIST", "VERTICAL_APPLIST" -> Placement.DRAWER
         null, "NONE" -> {
-            // Home Up's DIY workspace uses its own cell layout without Samsung's ItemAncestor.
+            // Home Up の DIY 作業領域では Samsung の ItemAncestor を使わず独自にセルを配置する。
             var parent = view.parent
             while (parent is View && parent.javaClass.compatibleName() != DIY_CELL_LAYOUT) {
                 parent = parent.parent
@@ -184,8 +184,8 @@ internal class GlassFolderIcons(
         original: BitmapDrawable,
         readPreview: (View, Any, BitmapDrawable) -> Bitmap?,
     ) {
-        // Existing folder bitmaps can predate module startup. Ask the stock preview callback once
-        // for that bitmap, one folder per frame, without changing the supplier's stored artwork.
+        // モジュール起動前に作成済みのフォルダ画像には標準のプレビューを一度だけ要求する。
+        // 保存済みの画像を変更せず、フレームごとに一つずつ取得する。
         if (requested[source]?.get() === original) return
         if (pending.size >= 48) return
         requested[source] = WeakReference(original)
@@ -194,7 +194,13 @@ internal class GlassFolderIcons(
         queued = true
         Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                if (failed || level() <= 0) pending.clear()
+                if (failed || level() <= 0) {
+                    for (request in pending) {
+                        val supplier = request.supplier.get() ?: continue
+                        if (requested[supplier]?.get() === request.original.get()) requested.remove(supplier)
+                    }
+                    pending.clear()
+                }
                 val first = pending.removeFirstOrNull()
                 val host = first?.view?.get()
                 val model = first?.supplier?.get()
@@ -213,7 +219,7 @@ internal class GlassFolderIcons(
                     } catch (error: Exception) {
                         HookEntry.log("GLASS_FOLDER_PREVIEW_UNAVAILABLE ${error.javaClass.simpleName}")
                     }
-                } else if (model != null) {
+                } else if (model != null && requested[model]?.get() === expected) {
                     requested.remove(model)
                 }
                 if (pending.isEmpty()) queued = false else Choreographer.getInstance().postFrameCallback(this)
@@ -285,8 +291,8 @@ internal class GlassFolderIcons(
             contour.transform(contourTransform, clip)
 
             if (scene.icons.width == scene.original.bitmap.width && scene.icons.height == scene.original.bitmap.height) {
-                // Matching launcher bitmaps already include the preview grid's stock margins.
-                // Keep its native position for the first frame of the open animation.
+                // 一致したホームの画像にはプレビューグリッドの標準余白が含まれる。
+                // 開くアニメーションの最初のフレームでは元の位置を保つ。
                 iconBounds.set(bounds)
                 return
             }

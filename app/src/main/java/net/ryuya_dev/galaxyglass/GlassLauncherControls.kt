@@ -84,8 +84,16 @@ internal class GlassLauncherControls(
 
     private val views = WeakHashMap<View, Binding>()
     private val optionScreens = WeakHashMap<ViewGroup, QuickOptionScreen>()
-    private data class ActionWatch(val layout: View.OnLayoutChangeListener, val preDraw: OneShotPreDrawListener)
-    private val pageActions = WeakHashMap<ViewGroup, ActionWatch>()
+    private class ActionWatch(var preDraw: OneShotPreDrawListener? = null)
+    private val pageActions = WeakHashMap<ViewGroup, WeakReference<ActionWatch>>()
+    private val actionRows = WeakHashMap<ViewGroup, Unit>()
+    private val actionLayout = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        bindPageActions(view as ViewGroup)
+    }
+    private val actionAttachment = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+        override fun onViewDetachedFromWindow(view: View) = releasePageActions(view as ViewGroup)
+    }
     private val optionAccess = mutableMapOf<Class<*>, QuickOptionAccess>()
     private val optionTitleAccess = mutableMapOf<Class<*>, java.lang.reflect.Method>()
     private val reported = mutableSetOf<Role>()
@@ -634,21 +642,36 @@ internal class GlassLauncherControls(
         findDrawerControl(view)
     }
 
-    private fun watchPageActions(row: ViewGroup) {
-        if (row in pageActions) return
-        val watched = WeakReference(row)
-        fun bind() = safely {
-            val host = watched.get() ?: return@safely
-            for (index in 0 until host.childCount) {
-                val child = host.getChildAt(index)
-                // Home Up の DIY ラベルは標準の画像ボタン 2 個の隣に追加される。
-                if (child is LinearLayout || child is TextView) watch(child, Role.PAGE_EDIT_ACTION)
-            }
+    private fun bindPageActions(row: ViewGroup) = safely {
+        for (index in 0 until row.childCount) {
+            val child = row.getChildAt(index)
+            // Home Up の DIY ラベルは標準の画像ボタン 2 個の隣に追加される。
+            if (child is LinearLayout || child is TextView) watch(child, Role.PAGE_EDIT_ACTION)
         }
-        val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bind() }
-        val first = OneShotPreDrawListener.add(row, ::bind)
-        pageActions[row] = ActionWatch(layout, first)
-        row.addOnLayoutChangeListener(layout)
+    }
+
+    private fun watchPageActions(row: ViewGroup) {
+        if (actionRows.put(row, Unit) != null) return
+        row.addOnLayoutChangeListener(actionLayout)
+        row.addOnAttachStateChangeListener(actionAttachment)
+        val watched = WeakReference(row)
+        val watch = ActionWatch()
+        pageActions[row] = WeakReference(watch)
+        watch.preDraw = OneShotPreDrawListener.add(row) {
+            watch.preDraw = null
+            val host = watched.get() ?: return@add
+            if (pageActions.remove(host)?.get() === watch) bindPageActions(host)
+        }
+    }
+
+    private fun releasePageActions(row: ViewGroup) {
+        pageActions.remove(row)?.get()?.let {
+            it.preDraw?.removeListener()
+            it.preDraw = null
+        }
+        actionRows.remove(row)
+        row.removeOnLayoutChangeListener(actionLayout)
+        row.removeOnAttachStateChangeListener(actionAttachment)
     }
 
     private fun watchOptionScreen(view: ViewGroup, popupType: Class<out ViewGroup>) {
@@ -746,11 +769,7 @@ internal class GlassLauncherControls(
             binding.onViewDetachedFromWindow(view)
         }
         optionScreens.clear()
-        for ((view, watch) in pageActions.snapshotPairs()) {
-            view.removeOnLayoutChangeListener(watch.layout)
-            watch.preDraw.removeListener()
-        }
-        pageActions.clear()
+        actionRows.snapshotKeys().forEach(::releasePageActions)
         tips?.close()
     }
 

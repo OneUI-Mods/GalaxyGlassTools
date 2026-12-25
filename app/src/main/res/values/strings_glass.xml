@@ -63,6 +63,7 @@
     <string name="glass_crash_guard_reset">Reset crash protection</string>
     <string name="glass_crash_guard_reset_confirm">Clear crash protection blocks for System UI, One UI Home, Capture, and system apps?</string>
     <string name="glass_crash_guard_reset_action">Reset</string>
+    <string name="glass_crash_guard_reset_failed">Could not save the crash protection reset.</string>
     <string name="glass_crash_guard_reset_done">Crash protection reset. Reload or reopen affected apps to apply.</string>
     <string name="dynamic_ui">Material You</string>
 </resources>

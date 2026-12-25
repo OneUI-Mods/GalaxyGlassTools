@@ -25,14 +25,14 @@ object Hooks {
         checkNotNull(framework) { "Modern hook framework not attached" }
 
     @JvmStatic
-    fun hook(method: Executable, callback: HookCallback): HookCallback.Unhook =
-        HookCallback.Unhook(
-            api()
-                .hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .setId("galaxy-${ids.incrementAndGet()}")
-                .intercept { chain -> GlassHookDispatch.invoke(chain) { callback.intercept(chain) } }
-        ).also { ModernHook.recordHook(method) }
+    fun hook(method: Executable, callback: HookCallback): HookCallback.Unhook {
+        val handle = api()
+            .hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+            .setId("galaxy-${ids.incrementAndGet()}")
+            .intercept { chain -> GlassHookDispatch.invoke(chain) { callback.intercept(chain) } }
+        return HookCallback.Unhook(ModernHook.recordHook(method, handle))
+    }
 
     @JvmStatic
     fun hookAllMethods(

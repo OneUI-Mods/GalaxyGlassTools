@@ -46,8 +46,8 @@ internal class CompactGlassDock(
         HookEntry.log("GLASS_HOME_DOCK_WALLPAPER_UNAVAILABLE ${it.javaClass.simpleName}")
     }.getOrNull()
     private var failed = false
-    private val wallpaperMonitor: GlassDockWallpaperMonitor = GlassDockWallpaperMonitor(loader, main) { scale ->
-        for (dock in holders.snapshotValues()) dock.onWallpaperScaleChanged(scale)
+    private val wallpaperMonitor: GlassDockWallpaperMonitor = GlassDockWallpaperMonitor(loader, main) { scale, animating ->
+        for (dock in holders.snapshotValues()) dock.onWallpaperScaleChanged(scale, animating)
     }
 
     fun watch(view: ViewGroup) {
@@ -157,7 +157,7 @@ internal class CompactGlassDock(
             plate?.followTransition()
         }
 
-        fun onWallpaperScaleChanged(scale: Float) = plate?.onWallpaperScaleChanged(scale)
+        fun onWallpaperScaleChanged(scale: Float, animating: Boolean) = plate?.onWallpaperScaleChanged(scale, animating)
 
         fun update(keepDuringLayout: Boolean = true) {
             val view = host.get() ?: return
@@ -306,7 +306,7 @@ internal class CompactGlassDock(
         }
         private val stream = (view as? RelativeLayout)?.let {
             GlassDockStream(it, main, worker, material, ::streamChanged).apply {
-                onWallpaperScaleChanged(wallpaperMonitor.currentScale)
+                onWallpaperScaleChanged(wallpaperMonitor.currentScale, wallpaperMonitor.animating)
             }
         }
         private var strength = -1
@@ -340,7 +340,7 @@ internal class CompactGlassDock(
 
         fun alignBackdrop() = stream?.align()
 
-        fun onWallpaperScaleChanged(scale: Float) = stream?.onWallpaperScaleChanged(scale)
+        fun onWallpaperScaleChanged(scale: Float, animating: Boolean) = stream?.onWallpaperScaleChanged(scale, animating)
 
         fun stopTransition() {
             stream?.stopTransition()

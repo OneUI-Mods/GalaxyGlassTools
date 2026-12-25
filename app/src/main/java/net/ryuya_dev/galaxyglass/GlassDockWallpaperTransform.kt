@@ -61,6 +61,7 @@ internal class GlassDockWallpaperState(private val uptimeMillis: () -> Long) {
         private set
     var paused = false
         private set
+    val animating get() = scale != 1f && !paused
     var timeoutAtMs: Long? = null
         private set
 
@@ -108,12 +109,13 @@ internal class GlassDockWallpaperState(private val uptimeMillis: () -> Long) {
 internal class GlassDockWallpaperMonitor(
     loader: ClassLoader,
     private val main: Handler,
-    private val changed: (Float) -> Unit,
+    private val changed: (Float, Boolean) -> Unit,
 ) {
     private val hooks = mutableListOf<ModernHook.Handle>()
     private val state = GlassDockWallpaperState(SystemClock::uptimeMillis)
     private var closed = false
     val currentScale get() = state.scale
+    val animating get() = state.animating
     private val reset = Runnable { publish { onTimeout() } }
 
     init {
@@ -196,10 +198,13 @@ internal class GlassDockWallpaperMonitor(
     private inline fun publish(update: GlassDockWallpaperState.() -> Unit) {
         if (closed) return
         val previous = state.scale
+        val wasAnimating = state.animating
         state.update()
         main.removeCallbacks(reset)
         state.timeoutAtMs?.let { main.postAtTime(reset, it) }
-        if (state.scale != previous) runCatching { changed(state.scale) }
+        if (state.scale != previous || state.animating != wasAnimating) {
+            runCatching { changed(state.scale, state.animating) }
+        }
     }
 
     fun close() {

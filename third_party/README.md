@@ -6,10 +6,9 @@ Sources used for review:
 
 - Maven POM license fields of the exact installed versions from Google Maven / Maven Central.
 - Apache license: https://www.apache.org/licenses/LICENSE-2.0.txt
-- dexlib2 and bundled notices: https://github.com/JesusFreke/smali/blob/v2.5.2/NOTICE
-- Checker Framework 2.5.2 notices: https://github.com/typetools/checker-framework/blob/checker-framework-2.5.2/LICENSE.txt . Only the annotation artifact is bundled; its permissive MIT option is used. The upstream notice is included in full for attribution; the Checker Framework implementation is not bundled.
-- Animal Sniffer: https://github.com/mojohaus/animal-sniffer/blob/master/LICENSE (MIT; the selected artifact is 1.17).
-- Guava 27.1: https://github.com/google/guava/blob/v27.1/COPYING (Apache-2.0, also inherited from its parent POM).
+- FlatBuffers Java 23.5.26 uses the shared Apache-2.0.txt text. https://github.com/google/flatbuffers/tree/v23.5.26
+- AndroidX requires ListenableFuture 1.0. Material Components requires Error Prone annotations 2.15.0.
+- Xposed Runtime Kit 0.2.2 (MIT) https://github.com/Android-Mods-Tools/xposed-runtime-kit
 - libxposed API 102: https://github.com/JingMatrix/libxposed-api (compile only).
 
-The list concerns code distributed in the APK plus the repository's compile-only API. JUnit and build tools are not shipped in the APK; their respective upstream licenses still apply when those tools are redistributed.
+The list concerns code distributed in the APK plus the repository's compile-only API. The APK excludes JUnit, the test-only org.json library and the original profile fixture. Build tools are also excluded.

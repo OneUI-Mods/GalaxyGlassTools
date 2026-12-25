@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.galaxyglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 100
-        versionName = "0.4.76"
+        versionCode = 101
+        versionName = "0.4.77"
         ndk {
             // Galaxy 実機は 64bit arm64-v8a 専用のため不要 ABI（libdexkit 等）を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -92,13 +92,13 @@ android {
 }
 
 dependencies {
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.2")
     implementation("org.luckypray:dexkit:2.3.1")
     implementation("io.github.libxposed:service:102.0.0")
 
     compileOnly("io.github.libxposed:api:102.0.0")
-    implementation("org.smali:dexlib2:2.5.2")
     implementation("com.google.android.material:material:1.14.0")
+    testImplementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.github.libxposed:api:102.0.0")
 }
@@ -158,7 +158,12 @@ val dependencyLicenses =
             rootProject.file("LICENSE").copyTo(out.resolve("APP_LICENSE.txt"), true)
             val texts = out.resolve("licenses")
             texts.mkdirs()
-            for (name in rows.map { it[2] }.distinct()) {
+            val names = rows.map { it[2] }.toSet()
+            // 以前の依存に由来する本文を差分ビルドの出力にも残さない。
+            texts.listFiles().orEmpty().filter { it.isFile && it.name !in names }.forEach {
+                check(it.delete()) { "Obsolete license asset: $it" }
+            }
+            for (name in names) {
                 rootProject.file("third_party/$name").copyTo(texts.resolve(name), true)
             }
             out.resolve("THIRD_PARTY_NOTICES.txt").delete()

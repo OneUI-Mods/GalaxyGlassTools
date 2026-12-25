@@ -7,6 +7,7 @@ import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import net.ryuya_dev.galaxyglass.compat.compatibleDeclaredMethod
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.error.XposedFrameworkError
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicReference
@@ -14,6 +15,8 @@ import java.util.concurrent.atomic.AtomicReference
 /** API 102 のフックチェーンを扱うプロジェクト共通のアダプター。 */
 object ModernHook {
     @Volatile private var module: XposedModule? = null
+    private val startupHandles = linkedSetOf<Handle>()
+    private var starting = false
     private val activeSession = AtomicReference<AutoDeoptSession?>()
 
     @JvmStatic
@@ -34,6 +37,7 @@ object ModernHook {
             logTag = "GalaxyGlassTools",
         )
         activeSession.getAndSet(session)?.retire()
+        beginStartup()
         return session
     }
 
@@ -41,8 +45,52 @@ object ModernHook {
         activeSession.getAndSet(null)?.retire()
     }
 
-    internal fun recordHook(executable: Executable) {
-        if (executable is Method) activeSession.get()?.record(executable)
+    /** フック登録失敗は通常の例外とは異なり、フレームワーク固有の Error として届く。 */
+    internal fun protectStartup(failed: (Throwable) -> Unit, action: () -> Unit) {
+        try {
+            BackgroundExecutors.protect(failed, action)
+        } catch (error: XposedFrameworkError) {
+            failed(error)
+        }
+    }
+
+    internal fun beginStartup() {
+        synchronized(startupHandles) { starting = true }
+    }
+
+    /** 初回設定の反映までに登録した両経路のフックを失敗時に逆順で解除する。 */
+    internal fun finishStartup(success: Boolean) {
+        val pending = synchronized(startupHandles) {
+            starting = false
+            val handles = if (success) emptyList() else startupHandles.toList().asReversed()
+            startupHandles.clear()
+            handles
+        }
+        for (handle in pending) runCatching { handle.unhook() }.onFailure {
+            log("GLASS_STARTUP_UNHOOK_ERROR ${it.javaClass.simpleName}")
+        }
+    }
+
+    internal fun recordHook(executable: Executable, hook: XposedInterface.HookHandle): Handle {
+        val handle = object : Handle {
+            private var removed = false
+            override fun unhook() {
+                synchronized(startupHandles) {
+                    if (removed) return
+                    removed = true
+                    startupHandles.remove(this)
+                }
+                hook.unhook()
+            }
+        }
+        synchronized(startupHandles) { if (starting) startupHandles.add(handle) }
+        try {
+            if (executable is Method) activeSession.get()?.record(executable)
+        } catch (error: Throwable) {
+            handle.unhook()
+            throw error
+        }
+        return handle
     }
 
     /** 両方のフック経路で試行済みの集合を共有する。セッションがない場合だけ null を返す。 */
@@ -96,8 +144,7 @@ object ModernHook {
                         param.resultOrThrow()
                     }
                 }
-        recordHook(executable)
-        return Handle { handle.unhook() }
+        return recordHook(executable, handle)
     }
 
     fun interface Around {
@@ -111,8 +158,7 @@ object ModernHook {
                 .hook(executable)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept { chain -> GlassHookDispatch.invoke(chain) { around.run(chain) } }
-        recordHook(executable)
-        return Handle { handle.unhook() }
+        return recordHook(executable, handle)
     }
 
     @JvmStatic

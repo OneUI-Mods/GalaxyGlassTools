@@ -4,13 +4,13 @@ import android.graphics.Canvas
 import android.content.res.Resources
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
-import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.Bindings
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier as JvmModifier
 import java.lang.reflect.InvocationHandler
 import java.util.WeakHashMap
 
-/** Styles only the native background containers. Tile labels and icons stay on Samsung's drawing path. */
+/** 標準の背景だけを調整し、タイル名とアイコンの描画は Samsung に任せる。 */
 @RequiresApi(33)
 internal class GlassQuickTiles(
     loader: ClassLoader,
@@ -87,6 +87,15 @@ internal class GlassQuickTiles(
     }
     private val invalidateDraw: Method?
     private val callbacks = GlassComposeCallbacks()
+    private val registered = mutableSetOf<Method>()
+    private val hooks = mutableListOf<ModernHook.Handle>()
+    private lateinit var installResolved: (Bindings, GlassAppearance) -> Unit
+    private var headerInstalled = false
+
+    fun addResolvedTargets(dex: Bindings, options: GlassAppearance) {
+        installResolved(dex, options)
+        refresh()
+    }
 
     init {
         fun type(name: String) = DexSymbols.findClass(name, false, loader)
@@ -144,7 +153,7 @@ internal class GlassQuickTiles(
                 val shape = geometry ?: return null
                 val canvas = nativeCanvas.get(getCanvas.invoke(getContext.invoke(nativeScope))) as Canvas
                 if (!canvas.isHardwareAccelerated) return null
-                // Privacy settings use the stock backdrop, one tinted plate, and no moving highlights.
+                // プライバシー設定では標準の背景と一枚の着色プレートを使い、光を動かさない。
                 if (surface == Surface.PRIVACY_PANEL) {
                     return Frame(canvas, shape, null, Float.NaN, Float.NaN)
                 }
@@ -241,9 +250,13 @@ internal class GlassQuickTiles(
                 else -> null
             }
         }
-        installNativePlates(loader, modifier, then, drawingSurface, ::mask, ::overlay)
-        runCatching { installHeaderActions(loader, resources, modifier, then, ::overlay) }
-            .onFailure { HookEntry.log("GLASS_QUICK_HEADER_ACTIONS_UNAVAILABLE ${it.javaClass.simpleName}") }
+        try {
+            installNativePlates(loader, resources, modifier, then, drawingSurface, ::mask, ::overlay)
+        } catch (error: Throwable) {
+            callbacks.detach()
+            releaseHooks()
+            throw error
+        }
         runCatching { installEditorButtons(loader, resources, modifier, then, ::overlay) }
             .onFailure { HookEntry.log("GLASS_QUICK_EDITOR_BUTTONS_UNAVAILABLE ${it.javaClass.simpleName}") }
     }
@@ -267,7 +280,7 @@ internal class GlassQuickTiles(
     }
 
     private fun installNativePlates(
-        loader: ClassLoader, modifier: Class<*>, then: Method,
+        loader: ClassLoader, resources: Resources, modifier: Class<*>, then: Method,
         drawingSurface: ThreadLocal<Surface>, mask: (Surface) -> Any, overlay: (Surface, Any) -> Any,
     ) {
         fun type(name: String) = DexSymbols.findClass(name, false, loader)
@@ -297,111 +310,108 @@ internal class GlassQuickTiles(
         val backgroundDraw = background.getDeclaredMethod("draw", type("androidx.compose.ui.node.LayoutNodeDrawScope"))
         val color = background.getField("color")
         val active = ThreadLocal<RenderPass>()
-        val handles = mutableListOf<ModernHook.Handle>()
-
-        try {
-            handles += ModernHook.aroundMethod(backgroundDraw) { chain ->
-                val surface = drawingSurface.get() ?: return@aroundMethod chain.proceed()
-                val node = chain.thisObject
-                val stock = color.getLong(node)
-                val level = strength(surface)
-                drawingSurface.remove()
-                try {
-                    if (level > 0 && stock and 0xffffffffL == 0L) {
-                        val reduction = when (surface) {
-                            Surface.CARD, Surface.SIM_BAR, Surface.EMPTY_MEDIA, Surface.CONTROL_BAR -> .70f
-                            Surface.EDITOR, Surface.PANEL_SETTINGS, Surface.PANEL_SUBMENU -> .45f
-                            Surface.PRIVACY_PANEL -> .24f
-                            else -> .55f
-                        }
-                        val alpha = ((stock ushr 56) * (1f - reduction * level / 100f)).toLong()
-                        color.setLong(node, stock and 0x00ffffffffffffffL or (alpha shl 56))
+        hooks += ModernHook.aroundMethod(backgroundDraw) { chain ->
+            val surface = drawingSurface.get() ?: return@aroundMethod chain.proceed()
+            val node = chain.thisObject
+            val stock = color.getLong(node)
+            val level = strength(surface)
+            drawingSurface.remove()
+            try {
+                if (level > 0 && stock and 0xffffffffL == 0L) {
+                    val reduction = when (surface) {
+                        Surface.CARD, Surface.SIM_BAR, Surface.EMPTY_MEDIA, Surface.CONTROL_BAR -> .70f
+                        Surface.EDITOR, Surface.PANEL_SETTINGS, Surface.PANEL_SUBMENU -> .45f
+                        Surface.PRIVACY_PANEL -> .24f
+                        else -> .55f
                     }
+                    val alpha = ((stock ushr 56) * (1f - reduction * level / 100f)).toLong()
+                    color.setLong(node, stock and 0x00ffffffffffffffL or (alpha shl 56))
+                }
+                chain.proceed()
+            } finally {
+                color.setLong(node, stock)
+                drawingSurface.set(surface)
+            }
+        }
+        hooks += ModernHook.aroundMethod(clip) { chain ->
+            val result = chain.proceed()
+            val pass = active.get() ?: return@aroundMethod result
+            val nativeShape = chain.args[1]
+            if (pass.bound || !rounded.isInstance(nativeShape)) return@aroundMethod result
+            when (pass.renderer.mode) {
+                PlateMode.CLIP -> {
+                    pass.bound = true
+                    then.invoke(result, overlay(pass.surface, requireNotNull(nativeShape)))
+                }
+                PlateMode.CLIPPED_FILL, PlateMode.SUBMENU -> {
+                    pass.clipModifier = result
+                    pass.nativeShape = nativeShape
+                    result
+                }
+                else -> result
+            }
+        }
+        if (box != null) {
+            hooks += ModernHook.aroundMethod(box) { chain ->
+                val pass = active.get() ?: return@aroundMethod chain.proceed()
+                if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
+                pass.boxShape = chain.args[5]
+                try {
                     chain.proceed()
                 } finally {
-                    color.setLong(node, stock)
-                    drawingSurface.set(surface)
+                    pass.boxShape = null
                 }
             }
-            handles += ModernHook.aroundMethod(clip) { chain ->
-                val result = chain.proceed()
-                val pass = active.get() ?: return@aroundMethod result
-                val nativeShape = chain.args[1]
-                if (pass.bound || !rounded.isInstance(nativeShape)) return@aroundMethod result
-                when (pass.renderer.mode) {
-                    PlateMode.CLIP -> {
-                        pass.bound = true
-                        then.invoke(result, overlay(pass.surface, requireNotNull(nativeShape)))
-                    }
-                    PlateMode.CLIPPED_FILL, PlateMode.SUBMENU -> {
-                        pass.clipModifier = result
-                        pass.nativeShape = nativeShape
-                        result
-                    }
-                    else -> result
-                }
-            }
-            if (box != null) {
-                handles += ModernHook.aroundMethod(box) { chain ->
-                    val pass = active.get() ?: return@aroundMethod chain.proceed()
-                    if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
-                    pass.boxShape = chain.args[5]
-                    try {
-                        chain.proceed()
-                    } finally {
-                        pass.boxShape = null
-                    }
-                }
-                ModernHook.deoptimize(box)
-            }
-            handles += ModernHook.aroundMethod(fill) { chain ->
-                val pass = active.get() ?: return@aroundMethod chain.proceed()
-                if (pass.bound) return@aroundMethod chain.proceed()
-                val shapeArg = chain.args[2]
-                val stock = chain.args[1] as Long
-                if (stock and 0xffffffffL != 0L || stock ushr 56 < 6L) return@aroundMethod chain.proceed()
-                if (pass.renderer.mode == PlateMode.SUBMENU && pass.nativeShape != null && shapeArg === rectangle) {
-                    val args = chain.args.toTypedArray()
-                    args[0] = then.invoke(args[0], mask(pass.surface))
-                    return@aroundMethod chain.proceed(args)
-                }
-                val nativeShape = when (pass.renderer.mode) {
-                    PlateMode.BOX -> pass.boxShape?.takeIf { it === shapeArg || shapeArg === rectangle }
-                    PlateMode.FILL -> shapeArg?.takeIf(rounded::isInstance)
-                    PlateMode.CLIPPED_FILL -> pass.nativeShape?.takeIf {
-                        shapeArg === rectangle && chain.args[0] === pass.clipModifier
-                    }
-                    else -> null
-                } ?: return@aroundMethod chain.proceed()
-                pass.bound = true
+            ModernHook.deoptimize(box)
+        }
+        hooks += ModernHook.aroundMethod(fill) { chain ->
+            val pass = active.get() ?: return@aroundMethod chain.proceed()
+            if (pass.bound) return@aroundMethod chain.proceed()
+            val shapeArg = chain.args[2]
+            val stock = chain.args[1] as Long
+            if (stock and 0xffffffffL != 0L || stock ushr 56 < 6L) return@aroundMethod chain.proceed()
+            if (pass.renderer.mode == PlateMode.SUBMENU && pass.nativeShape != null && shapeArg === rectangle) {
                 val args = chain.args.toTypedArray()
                 args[0] = then.invoke(args[0], mask(pass.surface))
-                then.invoke(chain.proceed(args), overlay(pass.surface, nativeShape))
+                return@aroundMethod chain.proceed(args)
             }
-            handles += ModernHook.aroundMethod(animatedVisibility) { chain ->
-                val pass = active.get() ?: return@aroundMethod chain.proceed()
-                val nativeShape = pass.nativeShape
-                if (pass.renderer.mode != PlateMode.SUBMENU || nativeShape == null || pass.bound) {
-                    return@aroundMethod chain.proceed()
+            val nativeShape = when (pass.renderer.mode) {
+                PlateMode.BOX -> pass.boxShape?.takeIf { it === shapeArg || shapeArg === rectangle }
+                PlateMode.FILL -> shapeArg?.takeIf(rounded::isInstance)
+                PlateMode.CLIPPED_FILL -> pass.nativeShape?.takeIf {
+                    shapeArg === rectangle && chain.args[0] === pass.clipModifier
                 }
-                pass.bound = true
-                val args = chain.args.toTypedArray()
-                args[1] = then.invoke(args[1], overlay(pass.surface, nativeShape))
-                args[7] = (args[7] as Int) and 0b1110000.inv()
-                args[8] = (args[8] as Int) and 0b10.inv()
-                chain.proceed(args)
+                else -> null
+            } ?: return@aroundMethod chain.proceed()
+            pass.bound = true
+            val args = chain.args.toTypedArray()
+            args[0] = then.invoke(args[0], mask(pass.surface))
+            then.invoke(chain.proceed(args), overlay(pass.surface, nativeShape))
+        }
+        hooks += ModernHook.aroundMethod(animatedVisibility) { chain ->
+            val pass = active.get() ?: return@aroundMethod chain.proceed()
+            val nativeShape = pass.nativeShape
+            if (pass.renderer.mode != PlateMode.SUBMENU || nativeShape == null || pass.bound) {
+                return@aroundMethod chain.proceed()
             }
-            handles += ModernHook.aroundMethod(fillWidth) { chain ->
-                val result = chain.proceed()
-                val pass = active.get() ?: return@aroundMethod result
-                if (pass.renderer.mode != PlateMode.ROW || pass.bound || ++pass.rows != pass.renderer.row) {
-                    return@aroundMethod result
-                }
-                pass.bound = true
-                then.invoke(result, overlay(pass.surface, rowShape))
+            pass.bound = true
+            val args = chain.args.toTypedArray()
+            args[1] = then.invoke(args[1], overlay(pass.surface, nativeShape))
+            args[7] = (args[7] as Int) and 0b1110000.inv()
+            args[8] = (args[8] as Int) and 0b10.inv()
+            chain.proceed(args)
+        }
+        hooks += ModernHook.aroundMethod(fillWidth) { chain ->
+            val result = chain.proceed()
+            val pass = active.get() ?: return@aroundMethod result
+            if (pass.renderer.mode != PlateMode.ROW || pass.bound || ++pass.rows != pass.renderer.row) {
+                return@aroundMethod result
             }
+            pass.bound = true
+            then.invoke(result, overlay(pass.surface, rowShape))
+        }
 
-            val dex = GlassQuickTilesDexResolver.resolve()
+        fun register(dex: Bindings?, options: GlassAppearance?) {
             val qs = "com.android.systemui.samsung.quicksetting.ui."
             val tiles = qs + "tiles."
             val media = qs + "media.components."
@@ -441,8 +451,12 @@ internal class GlassQuickTiles(
                     "com.android.systemui.volume.panel.component.popup.ui.composable.VolumePanelPopup",
                     "PopupComposable", PlateMode.ROW, 4, row = 2),
             )
-            var installedRenderers = 0
             for (renderer in renderers) runCatching {
+                if (options != null && !when (renderer.surface) {
+                    Surface.VOLUME_OPTIONS, Surface.VOLUME_POPUP -> options.volume
+                    Surface.PANEL_SETTINGS, Surface.PANEL_SUBMENU, Surface.EDITOR -> options.systemSurfaces
+                    else -> options.quick
+                }) return@runCatching
                 if (renderer.surface == Surface.HEADER_TOOLTIP) {
                     // PlainTooltip は Material3 Surface のコンテンツラムダへ背景描画を委譲する。
                     val surface = type("androidx.compose.material3.SurfaceKt")
@@ -459,11 +473,12 @@ internal class GlassQuickTiles(
                     (it.name == renderer.method || (renderer.method.endsWith("-") && it.name.startsWith(renderer.method))) &&
                         (renderer.parameters == null || it.parameterCount == renderer.parameters)
                 }
+                if (method in registered) return@runCatching
                 val isPrivacyPanel = if (renderer.surface == Surface.DETAIL_PANEL) {
                     privacyPanelMatcher(method)
                 } else null
                 ModernHook.deoptimize(method)
-                handles += ModernHook.aroundMethod(method) { chain ->
+                hooks += ModernHook.aroundMethod(method) { chain ->
                     val previous = active.get()
                     val surface = if (isPrivacyPanel?.invoke(chain.args.getOrNull(2)) == true) {
                         Surface.PRIVACY_PANEL
@@ -475,24 +490,30 @@ internal class GlassQuickTiles(
                         if (previous == null) active.remove() else active.set(previous)
                     }
                 }
-                installedRenderers++
+                registered += method
                 report(renderer.surface, GlassSurfaceStage.FOUND)
                 if (isPrivacyPanel != null) report(Surface.PRIVACY_PANEL, GlassSurfaceStage.FOUND)
                 HookEntry.log("GLASS_QUICK_PLATE_READY ${renderer.surface.name.lowercase()} ${method.name}")
             }.onFailure {
                 HookEntry.log("GLASS_QUICK_PLATE_UNAVAILABLE ${renderer.owner} ${it.javaClass.simpleName}")
             }
-            // 対応する描画先がない場合は、下の例外処理で汎用 Compose フックもすべて解除する。
-            check(installedRenderers > 0) { "No Quick Panel Compose plates resolved" }
-        } catch (error: Throwable) {
-            handles.asReversed().forEach(ModernHook.Handle::unhook)
-            throw error
         }
+        register(null, null)
+        installResolved = { dex, options ->
+            register(dex, options)
+            if (options.quick && !headerInstalled) {
+                runCatching { installHeaderActions(loader, resources, modifier, then, overlay, dex) }
+                    .onSuccess { headerInstalled = true }
+                    .onFailure { HookEntry.log("GLASS_QUICK_HEADER_ACTIONS_UNAVAILABLE ${it.javaClass.simpleName}") }
+            }
+        }
+        // 対応する描画先がなければ初期化を中止し、汎用 Compose フックも解除する。
+        check(registered.isNotEmpty()) { "No Quick Panel Compose plates resolved" }
     }
 
     private fun privacyPanelMatcher(detailBackground: Method): ((Any?) -> Boolean)? =
         runCatching {
-            // DetailBG receives the same tile model on first composition and during transitions.
+            // 初回構成と遷移時の DetailBG は同じタイルモデルを受け取る。
             val transitionTile = detailBackground.parameterTypes[2].getField("tile")
             val tileSpec = transitionTile.type.getField("spec")
             check(tileSpec.type == String::class.java)
@@ -510,15 +531,14 @@ internal class GlassQuickTiles(
         }.getOrNull()
 
     private fun installHeaderActions(loader: ClassLoader, resources: Resources, modifier: Class<*>, then: Method,
-        overlay: (Surface, Any) -> Any) {
+        overlay: (Surface, Any) -> Any, dex: Bindings) {
         fun type(name: String) = DexSymbols.findClass(name, false, loader)
         val icons = listOf("tw_ic_ab_edit_mtrl", "tw_ic_ab_power_mtrl", "tw_ic_ab_setting_mtrl").mapNotNull {
             resources.getIdentifier(it, "drawable", "com.android.systemui").takeIf { id -> id != 0 }
         }.toSet()
         check(icons.isNotEmpty())
-        val dex = GlassQuickTilesDexResolver.resolve()
-        val headerActionClass = dex?.headerActionClass
-        val headerActionIconField = dex?.headerActionIconField
+        val headerActionClass = dex.headerActionClass
+        val headerActionIconField = dex.headerActionIconField
         if (headerActionClass == null || headerActionIconField == null) {
             HookEntry.log("GLASS_QUICK_HEADER_ACTIONS_SKIPPED reason=dexkit_unresolved")
             return
@@ -549,7 +569,7 @@ internal class GlassQuickTiles(
         }
         try {
             ModernHook.deoptimize(renderer)
-            ModernHook.aroundMethod(renderer) { chain ->
+            val action = ModernHook.aroundMethod(renderer) { chain ->
                 if (icon.getInt(chain.thisObject) !in icons) {
                     return@aroundMethod chain.proceed()
                 }
@@ -561,6 +581,8 @@ internal class GlassQuickTiles(
                     if (previous == null) headerButton.remove() else headerButton.set(previous)
                 }
             }
+            hooks += hook
+            hooks += action
         } catch (error: Throwable) {
             hook.unhook()
             throw error
@@ -599,11 +621,12 @@ internal class GlassQuickTiles(
                     }
                     val args = chain.args.toTypedArray()
                     args[0] = then.invoke(args[0], overlay(Surface.EDITOR, buttonShape))
-                    // Ask Compose to compare the new modifier rather than reuse the caller's flag.
+                    // 呼び出し元のフラグを解除し、新しい修飾子を Compose に比較させる。
                     args[changedIndex] = (args[changedIndex] as Int) and 0b1110.inv()
                     chain.proceed(args)
                 }
             }
+            hooks += handles
             HookEntry.log("GLASS_QUICK_EDITOR_READY")
         } catch (error: Throwable) {
             handles.asReversed().forEach { it.unhook() }
@@ -642,7 +665,18 @@ internal class GlassQuickTiles(
 
     fun stateForReload() = callbacks.stateForReload()
 
+    private fun releaseHooks() {
+        for (handle in hooks.asReversed()) {
+            runCatching { handle.unhook() }.onFailure {
+                HookEntry.log("GLASS_QUICK_UNHOOK_FAILED ${it.javaClass.simpleName}")
+            }
+        }
+        hooks.clear()
+        registered.clear()
+    }
+
     fun close() {
+        releaseHooks()
         callbacks.detach()
         refresh()
         modifiers.clear()

@@ -114,6 +114,7 @@ internal class GlassDockStream(
     private val physicalBounds = RectF()
     private val choreographer = Choreographer.getInstance()
     private var wallpaperScale = 1f
+    private var wallpaperAnimating = false
     private var trackUntil = 0L
     private var framePosted = false
     private val pendingAlign = Runnable { align() }
@@ -144,7 +145,7 @@ internal class GlassDockStream(
 
     val supported: Boolean get() = retryState.supported
     val ownsPlate: Boolean get() = session != null
-    val transitionActive: Boolean get() = wallpaperScale != 1f || SystemClock.uptimeMillis() < trackUntil
+    val transitionActive: Boolean get() = wallpaperAnimating || (wallpaperScale == 1f && SystemClock.uptimeMillis() < trackUntil)
 
     fun update(bounds: Rect, radius: Float, strength: Int, dark: Boolean) {
         if (bounds.isEmpty) return
@@ -197,9 +198,11 @@ internal class GlassDockStream(
         requestUpdate()
     }
 
-    fun onWallpaperScaleChanged(scale: Float) {
-        if (wallpaperScale == scale) return
+    fun onWallpaperScaleChanged(scale: Float, animating: Boolean) {
+        if (wallpaperScale == scale && wallpaperAnimating == animating) return
         wallpaperScale = scale
+        wallpaperAnimating = animating
+        if (!animating && scale != 1f) stopTracking()
         if (visibleHost() != null) {
             trackMotion()
             // ビューが再描画されない壁紙ズームの終盤だけ、フレーム処理直後に追従する。

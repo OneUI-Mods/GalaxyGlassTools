@@ -20,7 +20,9 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.RequiresApi
 import dev.ryuya.xposedkit.HookTransaction
+import net.ryuya_dev.galaxyglass.compat.DexRuntimeCache
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ThreadPoolExecutor
@@ -49,6 +51,8 @@ internal class GlassHost(
     @Volatile private var screenInteractive = false
     private var screenEventGeneration = 0
     private var quick: GlassQuickTiles? = null
+    private val quickRegistration = QuickTileRegistration<GlassQuickTiles>()
+    private var quickReady: (() -> Unit)? = null
     private var legacyQuick: GlassLegacyQuickTiles? = null
     private var composePlatesUnavailable = false
     private var cards: GlassNotificationCards? = null
@@ -64,9 +68,12 @@ internal class GlassHost(
     private val cleanup = HookTransaction { HookEntry.log("GLASS_HELPER_RETIRE ${it.javaClass.simpleName}") }
     private var configured = false
     private var configurationAttempts = 0
+    private var onStartupFailure: ((Throwable) -> Unit)? = null
     private var onReady: (() -> Unit)? = null
     private var reconnectHomeControls: Any? = null
-    private var reconnectQuickDraws: Any? = null
+    // 無効化中も標準の修飾子が保持する描画先にだけ再接続できるようにする。
+    private var reconnectQuickDraws = emptyList<WeakReference<Any>>()
+    private fun savedQuickDraws() = reconnectQuickDraws.mapNotNull { it.get() }.toTypedArray()
     private var retired = false
     private var shadeTouchInstalled = false
     private var drawScheduled = false
@@ -86,18 +93,22 @@ internal class GlassHost(
     private val surfaceStages = mutableMapOf<String, GlassSurfaceStage>()
 
     fun idleForHotReload(): Boolean = configured && !retired &&
-        isExecutorIdle(worker) && captureWorker?.let(::isExecutorIdle) != false &&
+        DexRuntimeCache.isIdle() && isExecutorIdle(worker) && captureWorker?.let(::isExecutorIdle) != false &&
         panelBackdrop?.idleForHotReload() != false && popups?.idleForHotReload() != false &&
         dock?.idleForHotReload() != false && volume?.idleForHotReload() != false && !drawScheduled
 
     @RequiresApi(33)
     fun stateForReload(): Array<Any?> = arrayOf(systemSurfaces?.stateForReload(),
         edgeSettings?.stateForReload(), homeActivity, dock?.stateForReload(),
-        quick?.stateForReload(), volumePlugin?.stateForReload(), appearance.stateForReload(), dockContract != null)
+        quick?.stateForReload() ?: savedQuickDraws(), volumePlugin?.stateForReload(), appearance.stateForReload(), dockContract != null)
 
     @RequiresApi(33)
     fun close() {
+        if (retired) return
         retired = true
+        onStartupFailure = null
+        quickRegistration.retire()
+        quickReady = null
         onReady = null
         main.removeCallbacksAndMessages(null)
         if (drawScheduled) Choreographer.getInstance().removeFrameCallback(shadeFrame)
@@ -117,7 +128,8 @@ internal class GlassHost(
         captureWorker = null
     }
 
-    fun start(previous: Array<*>? = null, ready: (() -> Unit)? = null) {
+    fun start(previous: Array<*>? = null, failed: (Throwable) -> Unit, ready: (() -> Unit)? = null) {
+        onStartupFailure = failed
         onReady = ready
         if (Build.VERSION.SDK_INT < 33) return
         val supported = when {
@@ -136,7 +148,8 @@ internal class GlassHost(
         val previousHome = (previous?.getOrNull(2) as? WeakReference<*>)?.get() as? Activity
         if (previousHome?.isDestroyed == false) homeActivity = WeakReference(previousHome)
         reconnectHomeControls = previous?.getOrNull(3)
-        reconnectQuickDraws = previous?.getOrNull(4)
+        reconnectQuickDraws = (previous?.getOrNull(4) as? Array<*>).orEmpty()
+            .filterNotNull().map { WeakReference(it) }
         if (systemUi && !briefOnly && !systemSurfacesOnly) {
             volumePlugin = runCatching { VolumePluginDiscovery(loader) }
                 .onFailure { HookEntry.log("GLASS_VOLUME_PLUGIN_UNAVAILABLE ${it.javaClass.simpleName}") }.getOrNull()
@@ -146,8 +159,7 @@ internal class GlassHost(
             // 外観設定の読み込み中でも初回のレイアウト生成を捕捉する。
             prepareSystemHelper()
         }
-        main.post {
-            if (retired) return@post
+        postInitialization {
             if (systemUi && !briefOnly) prepareSystemHelper()
             systemSurfaces?.reconnect(previous?.getOrNull(0))
             nightMode = app.resources.configuration.isNightModeActive
@@ -190,6 +202,21 @@ internal class GlassHost(
         }
     }
 
+    private fun postInitialization(action: () -> Unit) {
+        main.post {
+            if (retired) return@post
+            ModernHook.protectStartup({ error ->
+                val failed = onStartupFailure
+                if (failed == null) {
+                    HookEntry.log("GLASS_HOST_UPDATE_FAILED ${error.javaClass.simpleName}")
+                } else {
+                    runCatching { close() }.onFailure { error.addSuppressed(it) }
+                    failed(error)
+                }
+            }, action)
+        }
+    }
+
     private fun trackKeyguard() {
         val screen = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -224,7 +251,7 @@ internal class GlassHost(
         worker.execute {
             // 画面点灯中に実行中の SystemUI に読み込まれる場合がある。
             val initial = runCatching { power?.isInteractive == true }.getOrDefault(false)
-            main.post {
+            postInitialization {
                 if (generation == screenEventGeneration) {
                     setScreenInteractive(initial)
                     if (Build.VERSION.SDK_INT >= 33) systemSurfaces?.refresh()
@@ -324,17 +351,19 @@ internal class GlassHost(
             val config = runCatching {
                 app.contentResolver.call(ConfigProvider.URI, "config", null, null)
             }.getOrNull()
-            val next = config?.let(GlassAppearance::read)
-            main.post {
-                if (!retired && Build.VERSION.SDK_INT >= 33 && next != null) {
+            postInitialization {
+                val next = config?.let(GlassAppearance::read)
+                if (Build.VERSION.SDK_INT >= 33 && next != null) {
                     configurationAttempts = 0
                     apply(next)
                     if (!configured) {
                         configured = true
                         onReady?.invoke()
                         onReady = null
+                        onStartupFailure = null
                     }
-                } else if (!retired && !configured && configurationAttempts < 5) {
+                } else if (!configured) {
+                    check(configurationAttempts < 5) { "Glass configuration unavailable" }
                     main.postDelayed(::read, 250L shl configurationAttempts++)
                 }
             }
@@ -387,9 +416,18 @@ internal class GlassHost(
             update(GlassAppearance.SYSTEM_SURFACES, next.systemSurfaces, systemSurfaces != null) {
                 installSystemSurfaces()
             }
-            if (quick == null && legacyQuick == null && GlassAppearance.QUICK !in unavailable && !composePlatesUnavailable) {
-                runCatching { installQuickSurfaces(allowLegacyFallback = false) }.onFailure {
-                    HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${it.javaClass.simpleName}")
+            if (QuickTileRegistration.enabled(next)) {
+                if (quick == null && legacyQuick == null && GlassAppearance.QUICK !in unavailable && !composePlatesUnavailable) {
+                    installQuickSurfaces(allowLegacyFallback = false)
+                }
+                quick?.let(::resolveQuickTargets)
+            } else {
+                quick?.let { owner ->
+                    quickRegistration.retire()
+                    quickReady = null
+                    quick = null
+                    reconnectQuickDraws = owner.stateForReload().map { WeakReference<Any>(it) }
+                    owner.close()
                 }
             }
         } else if (!systemUi && !homeEdgeOnly) {
@@ -459,8 +497,9 @@ internal class GlassHost(
                     ::isNight, { unlocked }, { shadeLight.pointer }, material, app.resources.displayMetrics.density,
                     { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) },
                     { markDrawn(GlassAppearance.SYSTEM_SURFACES) },
-                    { markDrawn(GlassAppearance.VOLUME) }, ::reportSurface, reconnectQuickDraws)
-                reconnectQuickDraws = null
+                    { markDrawn(GlassAppearance.VOLUME) }, ::reportSurface, savedQuickDraws())
+                quickRegistration.attach(checkNotNull(quick))
+                reconnectQuickDraws = emptyList()
                 return
             } catch (error: Throwable) {
                 if (error !is Exception && error !is LinkageError) throw error
@@ -468,10 +507,22 @@ internal class GlassHost(
                 HookEntry.log("GLASS_COMPOSE_PLATES_UNAVAILABLE ${error.javaClass.simpleName}")
             }
         }
-        reconnectQuickDraws = null
+        reconnectQuickDraws = emptyList()
         if (!allowLegacyFallback) return
         legacyQuick = GlassLegacyQuickTiles(loader, strength, ::isNight, { unlocked }, { shadeLight.pointer },
             material, { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) })
+    }
+
+    @RequiresApi(33)
+    private fun resolveQuickTargets(owner: GlassQuickTiles) {
+        if (retired || quick !== owner || !QuickTileRegistration.enabled(appearance)) return
+        val ready = quickReady ?: {
+            postInitialization {
+                if (quick === owner) resolveQuickTargets(owner)
+            }
+        }.also { quickReady = it }
+        val dex = GlassQuickTilesDexResolver.resolve(ready) ?: return
+        quickRegistration.apply(owner, appearance) { owner.addResolvedTargets(dex, appearance) }
     }
 
     @RequiresApi(33)
@@ -629,5 +680,37 @@ internal class GlassHost(
             executor.activeCount == 0 && executor.queue.isEmpty()
 
         internal fun isHomeActivity(name: String): Boolean = name in HOME_ACTIVITY_NAMES
+    }
+}
+
+/** 一世代で有効になった機能だけを一度ずつ追加する。呼び出しはメインスレッドに限定する。 */
+internal class QuickTileRegistration<T : Any> {
+    private var owner: T? = null
+    private var registered = 0
+
+    fun attach(target: T) {
+        owner = target
+        registered = 0
+    }
+
+    fun retire() {
+        owner = null
+    }
+
+    fun apply(target: T, options: GlassAppearance, install: () -> Unit) {
+        val requested = mask(options)
+        if (owner !== target || requested and registered.inv() == 0) return
+        install()
+        registered = registered or requested
+    }
+
+    companion object {
+        fun enabled(options: GlassAppearance) = mask(options) != 0
+
+        private fun mask(options: GlassAppearance): Int {
+            if (options.strength <= 0) return 0
+            return (if (options.quick) 1 else 0) or (if (options.systemSurfaces) 2 else 0) or
+                (if (options.volume) 4 else 0)
+        }
     }
 }

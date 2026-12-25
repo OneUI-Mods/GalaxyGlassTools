@@ -24,7 +24,7 @@ import androidx.core.graphics.ColorUtils
 import net.ryuya_dev.galaxyglass.hook.Hooks
 import kotlin.math.roundToInt
 
-/** Adds a backdrop and edge lighting to Samsung's recording confirmation dialog. */
+/** Samsung の録画確認ダイアログに背景と輪郭の照明を追加する。 */
 internal class RecordingStartGlass(private val runtime: GlassCaptureRuntime) {
     private val main = Handler(Looper.getMainLooper())
     private val blur by lazy { runCatching { SamsungViewBlur() }.getOrNull() }
@@ -155,8 +155,8 @@ internal class RecordingStartGlass(private val runtime: GlassCaptureRuntime) {
         }
 
         private fun updateBlur(dark: Boolean): Boolean {
-            // Samsung's per-view blur uses its own compositor support, separate from AOSP window blur.
-            // The native plate still provides a more opaque tinted face if this request is rejected.
+            // Samsung のビュー単位のぼかしには AOSP のウィンドウぼかしとは別の合成機能を使う。
+            // 要求が拒否されても標準プレートに不透明度の高い色を重ねる。
             if (secure || blurRejected) return false
             val api = blur ?: return false
             val current = api.current(panel)
@@ -208,7 +208,7 @@ internal class RecordingStartGlass(private val runtime: GlassCaptureRuntime) {
         }
 
         private fun restore() {
-            // Drop the installed drawable before stopping, since stopping can update source availability.
+            // 停止時に取得可否が変化し得るので、先に設定した Drawable を外す。
             removeBackdrop()
             backdrop?.stop()
             panel.overlay.remove(chrome)
@@ -247,14 +247,13 @@ internal class RecordingStartGlass(private val runtime: GlassCaptureRuntime) {
         private var tint = -1
         private var light: LinearGradient? = null
         private var edge: LinearGradient? = null
-        private var drawn = false
 
         fun resize(width: Int, height: Int, night: Boolean) {
             if (bounds.width() == width && bounds.height() == height && dark == night && tint == runtime.tint) return
             setBounds(0, 0, width, height)
             dark = night
             tint = runtime.tint
-            // Inset the lighting inside the Samsung contour so its smooth corners stay clean.
+            // 滑らかな角を保つため、光は Samsung の輪郭の内側に収める。
             val inset = 1.55f * density
             area.set(inset, inset, width - inset, height - inset)
             val glint = if (dark) 0x24b3d8ff else 0x3effffff
@@ -281,11 +280,7 @@ internal class RecordingStartGlass(private val runtime: GlassCaptureRuntime) {
             paint.strokeWidth = .85f * density
             paint.shader = edge
             canvas.drawRoundRect(area, radius, radius, paint)
-            if (!drawn) {
-                drawn = true
-                runtime.didDraw()
-                Hooks.log("CAPTURE_RECORDING_START_GLASS_DRAWN")
-            }
+            if (runtime.didDraw()) Hooks.log("CAPTURE_RECORDING_START_GLASS_DRAWN")
         }
 
         override fun setAlpha(alpha: Int) = Unit

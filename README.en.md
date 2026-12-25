@@ -39,7 +39,7 @@ Authentication screens, protected windows, and the keyboard during password entr
 
 - **Reload components** — With root access, you can reload One UI Home and Samsung Capture separately. Home opens immediately. Samsung Capture starts on the next screenshot or recording. You cannot reload Samsung Capture while recording or sharing your screen.
 - **Material You** — Turn this on to match the colors in Galaxy Glass Tools to your wallpaper using Material 3 Dynamic Color. The app uses the default blue theme when the switch is off or Dynamic Color is unavailable.
-- **Open-source licenses** — Search the [app license](LICENSE) and [open-source library licenses](THIRD_PARTY_NOTICES.md) on one screen. Open any license to read or copy the full text.
+- **Open-source licenses** — Search the [app license](LICENSE) and [open-source library licenses](THIRD_PARTY_NOTICES.md) on one screen. Open any license to read or copy the full text. Libraries with identical Apache License 2.0 terms share a single copy of the license text.
 - **Reset crash protection** — Manually clear blocks for all target apps. Reopen the affected apps or reload their processes to apply the reset.
 
 ## Crash protection and performance

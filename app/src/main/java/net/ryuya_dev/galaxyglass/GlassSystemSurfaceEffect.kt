@@ -25,7 +25,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** Styles the native plate without replacing drawables that SystemUI may tint or cast. */
+/** SystemUI が着色やキャストを行う Drawable を維持したまま標準プレートを調整する。 */
 @RequiresApi(33)
 internal class GlassSystemSurfaceEffect(
     private val material: GlassMaterial,
@@ -75,7 +75,10 @@ internal class GlassSystemSurfaceEffect(
             return false
         }
         val dark = view.resources.configuration.isNightModeActive
-        val appearanceChanged = !pipButton || placement == null || layer.strength != strength ||
+        val asBackground = stock == null && !powerActionIcon && !pipButton && !keepFill
+        val nextPlacement = if (asBackground) Placement.BACKGROUND else Placement.OVERLAY
+        val appearanceChanged = placement != nextPlacement || layer.fill != (asBackground || pipButton) ||
+            layer.strength != strength ||
             layer.dark != dark || appliedTint != material.tint || layer.bounds != shape ||
             !layer.radii.contentEquals(radii)
         appliedTint = material.tint
@@ -84,17 +87,18 @@ internal class GlassSystemSurfaceEffect(
         layer.setBounds(shape)
         radii.copyInto(layer.radii)
 
-        if (stock == null && !powerActionIcon && !pipButton && !keepFill) {
+        if (asBackground) {
             if (placement == Placement.OVERLAY) view.overlay.remove(layer)
             layer.fill = true
             if (view.background !== layer) setBackgroundPreservingPadding(view, layer)
             placement = Placement.BACKGROUND
         } else {
             layer.fill = pipButton
+            if (placement == Placement.BACKGROUND) setBackgroundPreservingPadding(view, null)
             if (placement != Placement.OVERLAY) view.overlay.add(layer)
             placement = Placement.OVERLAY
-            // Leave state-list and ripple opacity to the owner. Preserve foreground contrast
-            // on windows with busy content underneath by retaining most of the native fill.
+            // 状態別の背景と波紋の不透明度は所有者に任せる。
+            // 背後の情報量が多い場合も標準の塗りを残して前景のコントラストを保つ。
             if (!keepFill && !pipButton && (nativeOutline || boundedPlate) && (stock is GradientDrawable || stock is ColorDrawable ||
                 (stock is InsetDrawable && stock.drawable is GradientDrawable))) {
                 if (stock.alpha != appliedAlpha) originalAlpha = stock.alpha
@@ -111,7 +115,7 @@ internal class GlassSystemSurfaceEffect(
         val transparent = stock == null || (stock is ColorDrawable && stock.alpha == 0)
         val samsungIcon = (view as? ImageButton)?.drawable as? VectorDrawable
         val samsungSize = (24f * density).roundToInt()
-        // Samsung's top controls draw their own 24 dp discs inside larger touch targets.
+        // Samsung の上部操作ボタンは大きめのタッチ領域内に直径 24 dp の円を描く。
         if (transparent && samsungIcon != null && abs(samsungIcon.intrinsicWidth - samsungSize) <= 1 &&
             abs(samsungIcon.intrinsicHeight - samsungSize) <= 1 && !samsungIcon.bounds.isEmpty &&
             resolveArtworkBounds(view, samsungIcon)) {
@@ -119,7 +123,7 @@ internal class GlassSystemSurfaceEffect(
             return true
         }
         val size = minOf(view.width, view.height)
-        // PiP2 already blurs a disc sized to this view. Follow its size when the menu resizes.
+        // PiP2 はビューと同じ大きさの円をぼかすため、メニューのサイズ変更に追従する。
         val diameter = if (view.javaClass.name == "com.android.wm.shell.pip2.phone.PipMenuActionView") size
             else minOf(36f * density, size - 4f * density).roundToInt()
         if (diameter <= 0) return false
@@ -146,7 +150,7 @@ internal class GlassSystemSurfaceEffect(
             material.tintFactor, opacity * layer.strength / 100f, screenToLocal)
     }
 
-    /** Samsung draws this plate in onDraw using a moving visible interval. */
+    /** Samsung が onDraw 内で可視区間を移動させながら描くプレート。 */
     fun drawNotificationControls(view: View, canvas: Canvas, visible: Rect, stock: Drawable, strength: Int,
         backdrop: GlassPanelBackdrop?): Boolean {
         shape.set(visible)
@@ -172,7 +176,7 @@ internal class GlassSystemSurfaceEffect(
     private fun resolvePowerActionCircle(view: View, density: Float): Boolean {
         val icon = view as? ImageView ?: return false
         val artwork = icon.drawable as? VectorDrawable ?: return false
-        // The BZI9 action vectors draw a 62-unit disc inside a 64-unit viewport.
+        // BZI9 のアクション用ベクターは 64 単位の領域に直径 62 単位の円を描く。
         val nativeSize = (64f * density).roundToInt()
         if (abs(artwork.intrinsicWidth - nativeSize) > 1 ||
             abs(artwork.intrinsicHeight - nativeSize) > 1 || artwork.bounds.isEmpty) return false
@@ -219,7 +223,7 @@ internal class GlassSystemSurfaceEffect(
                 nativeOutline = true
                 return true
             }
-            // The overlay can follow built-in circular buttons without tinting the ripple.
+            // 標準の円形ボタンに合わせて重ね、波紋の色は変更しない。
             if (stock is RippleDrawable && fallbackRadius <= 0f) return false
         }
         if (fallbackRadius <= 0f) return false
@@ -246,7 +250,7 @@ internal class GlassSystemSurfaceEffect(
             updatePipPress(view, target, animate = false)
             return
         }
-        // A quick tap still gets a visible release, even if both events arrive in one frame.
+        // 同一フレーム内で終わる短いタップにも解放時の動きを付ける。
         if (pressed) updatePipPress(view, maxOf(layer.press, .42f), animate = true)
         val button = WeakReference(view)
         pressAnimator = ValueAnimator.ofFloat(layer.press, target).apply {
@@ -266,8 +270,8 @@ internal class GlassSystemSurfaceEffect(
             clearPipScale(view)
             return
         }
-        // Scale the rendered control as a whole, including its glyph and native backdrop.
-        // The RenderNode animation matrix is separate from the view's input transform.
+        // 記号と標準背景を含めた操作部全体を拡大縮小する。
+        // RenderNode のアニメーション行列はビューの入力座標変換から独立している。
         val current = view.animationMatrix
         if (ownsPressMatrix && current != pressMatrix) ownsPressMatrix = false
         if ((current != null && !ownsPressMatrix) || view.animation?.hasEnded() == false) return
