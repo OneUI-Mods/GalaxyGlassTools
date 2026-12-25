@@ -92,8 +92,8 @@ android {
 }
 
 dependencies {
-    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.0")
-    implementation("org.luckypray:dexkit:2.3.0")
+    implementation("dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1")
+    implementation("org.luckypray:dexkit:2.3.1")
     implementation("io.github.libxposed:service:102.0.0")
 
     compileOnly("io.github.libxposed:api:102.0.0")

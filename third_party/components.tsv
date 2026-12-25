@@ -54,7 +54,7 @@ org.checkerframework:checker-compat-qual:2.5.2	MIT	checker-LICENSE.txt	https://c
 org.codehaus.mojo:animal-sniffer-annotations:1.17	MIT	animal-sniffer-LICENSE.txt	https://github.com/mojohaus/animal-sniffer
 org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22	Apache-2.0	Apache-2.0.txt	https://kotlinlang.org/
 org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22	Apache-2.0	Apache-2.0.txt	https://kotlinlang.org/
-org.jetbrains.kotlin:kotlin-stdlib:2.4.21	Apache 2.0, BSD 3-Clause, Boost 1.0	KOTLIN-2.4.21.txt	https://kotlinlang.org/
+org.jetbrains.kotlin:kotlin-stdlib:2.5.0	Apache 2.0, BSD 3-Clause, Boost 1.0	KOTLIN-2.5.0.txt	https://kotlinlang.org/
 org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4	Apache-2.0	Apache-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
 org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.6.4	Apache-2.0	Apache-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
 org.jetbrains:annotations:13.0	Apache-2.0	Apache-2.0.txt	http://www.jetbrains.org
@@ -63,7 +63,7 @@ org.smali:dexlib2:2.5.2	BSD-3-Clause	dexlib2-LICENSE.txt	https://github.com/Jesu
 io.github.libxposed:api:102.0.0	Apache-2.0	Apache-2.0.txt	https://github.com/JingMatrix/libxposed-api
 io.github.libxposed:service:102.0.0	Apache-2.0	Apache-2.0.txt	https://github.com/JingMatrix/libxposed-service
 io.github.libxposed:interface:102.0.0	Apache-2.0	Apache-2.0.txt	https://github.com/JingMatrix/libxposed-service
-org.luckypray:dexkit:2.3.0	LGPL-3.0-or-later AND Apache-2.0	DEXKIT-2.3.0.txt	https://github.com/LuckyPray/DexKit/tree/2.3.0
+org.luckypray:dexkit:2.3.1	LGPL-3.0-or-later AND Apache-2.0	DEXKIT-2.3.1.txt	https://github.com/LuckyPray/DexKit/tree/2.3.1
 com.google.flatbuffers:flatbuffers-java:23.5.26	Apache-2.0	FLATBUFFERS-23.5.26.txt	https://github.com/google/flatbuffers/tree/v23.5.26
 dev.rikka.ndk.thirdparty:cxx:1.2.0	Apache-2.0 WITH LLVM-exception	LIBCXX-1.2.0.txt	https://github.com/RikkaW/libcxx-prefab
-dev.ryuya.xposedkit:xposed-runtime-kit:0.2.0	MIT	XPOSED-RUNTIME-KIT-LICENSE.txt	https://github.com/Android-Mods-Tools/xposed-runtime-kit
+dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1	MIT	XPOSED-RUNTIME-KIT-LICENSE.txt	https://github.com/Android-Mods-Tools/xposed-runtime-kit

@@ -51,7 +51,7 @@ internal class HiddenPipMenuSurface(loader: ClassLoader) :
     private fun watch(view: View?) {
         if (menu.get() === view) return
         unwatch()
-        if (view?.javaClass != menuType) return
+        if (view == null || view.javaClass != menuType) return
         menu = WeakReference(view)
         view.addOnAttachStateChangeListener(this)
         if (view.isAttachedToWindow) onViewAttachedToWindow(view)
