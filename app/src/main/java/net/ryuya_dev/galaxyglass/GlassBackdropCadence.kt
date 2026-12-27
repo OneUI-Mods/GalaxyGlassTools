@@ -2,7 +2,7 @@ package net.ryuya_dev.galaxyglass
 
 import kotlin.math.roundToLong
 
-/** Sample on the next frame during motion and space out probes once the image is still. */
+/** 背景が動いている間は毎フレーム取得し、同じ画像が3フレーム続くと取得間隔を段階的に延ばす。 */
 internal class GlassBackdropCadence {
     private var identicalFrames = 0
 
@@ -25,7 +25,7 @@ internal class GlassBackdropCadence {
 
     private companion object {
         const val IDLE_AFTER = 3
-        const val MAX_IDENTICAL_FRAMES = IDLE_AFTER + 3
-        const val MAX_IDLE_PAUSE = 200L
+        const val MAX_IDENTICAL_FRAMES = IDLE_AFTER + 6
+        const val MAX_IDLE_PAUSE = 1_000L
     }
 }
