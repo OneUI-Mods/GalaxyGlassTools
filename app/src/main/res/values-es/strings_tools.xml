@@ -1,0 +1,18 @@
+<resources>
+    <string name="license_search">Buscar bibliotecas o licencias</string>
+    <string name="license_no_results">No hay licencias que coincidan con la búsqueda</string>
+    <string name="license_source">Ver código fuente original</string>
+    <string name="license_browser_unavailable">No hay ningún navegador disponible.</string>
+    <string name="license_artifact_summary">%1$s · %2$s · %3$s</string>
+    <string name="license_reference">%1$s · %2$s · %3$s (API usada solo durante la compilación)</string>
+    <string name="glass_reload_title">Recargar componentes</string>
+    <string name="glass_reload_home">Reiniciar One UI Home</string>
+    <string name="glass_reload_capture">Recargar Samsung Capture</string>
+    <string name="glass_reload_hint">Se requiere acceso root. One UI Home se volverá a abrir de inmediato. Samsung Capture se iniciará la próxima vez que hagas una captura o empieces a grabar la pantalla.</string>
+    <string name="glass_reload_working">Recargando…</string>
+    <string name="glass_reload_home_ready">Se ha reiniciado One UI Home.</string>
+    <string name="glass_reload_capture_ready">Samsung Capture se reiniciará la próxima vez que hagas una captura o empieces a grabar la pantalla.</string>
+    <string name="glass_reload_capture_busy">Finaliza la grabación o deja de compartir la pantalla y vuelve a intentarlo.</string>
+    <string name="glass_reload_root_required">Concede acceso root a Galaxy Glass Tools y vuelve a intentarlo.</string>
+    <string name="glass_reload_failed">No se ha podido recargar el componente.</string>
+</resources>

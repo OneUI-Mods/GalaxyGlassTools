@@ -1,0 +1,18 @@
+<resources>
+    <string name="license_search">Поиск библиотек и лицензий</string>
+    <string name="license_no_results">Подходящих лицензий нет</string>
+    <string name="license_source">Открыть исходный код</string>
+    <string name="license_browser_unavailable">Нет доступного браузера.</string>
+    <string name="license_artifact_summary">%1$s · %2$s · %3$s</string>
+    <string name="license_reference">%1$s · %2$s · %3$s (API только для сборки)</string>
+    <string name="glass_reload_title">Перезапуск компонентов</string>
+    <string name="glass_reload_home">Перезапустить One UI Home</string>
+    <string name="glass_reload_capture">Выгрузить Samsung Capture</string>
+    <string name="glass_reload_hint">Нужны root-права. One UI Home перезапустится сразу, а Samsung Capture — когда вы в следующий раз сделаете скриншот или начнёте запись экрана.</string>
+    <string name="glass_reload_working">Перезапуск…</string>
+    <string name="glass_reload_home_ready">One UI Home перезапущен.</string>
+    <string name="glass_reload_capture_ready">Samsung Capture выгружен и запустится снова, когда вы сделаете скриншот или начнёте запись экрана.</string>
+    <string name="glass_reload_capture_busy">Завершите запись или трансляцию экрана и повторите попытку.</string>
+    <string name="glass_reload_root_required">Предоставьте Galaxy Glass Tools root-права и повторите попытку.</string>
+    <string name="glass_reload_failed">Не удалось перезапустить компонент.</string>
+</resources>

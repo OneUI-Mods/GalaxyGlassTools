@@ -1,0 +1,18 @@
+<resources>
+    <string name="license_search">Kitaplık veya lisans ara</string>
+    <string name="license_no_results">Eşleşen lisans bulunamadı</string>
+    <string name="license_source">Özgün kaynak kodunu görüntüle</string>
+    <string name="license_browser_unavailable">Kullanılabilir tarayıcı yok.</string>
+    <string name="license_artifact_summary">%1$s · %2$s · %3$s</string>
+    <string name="license_reference">%1$s · %2$s · %3$s (yalnızca derleme sırasında kullanılan API)</string>
+    <string name="glass_reload_title">Bileşenleri yeniden yükle</string>
+    <string name="glass_reload_home">One UI Home\'u yeniden başlat</string>
+    <string name="glass_reload_capture">Samsung Capture bileşenini yeniden yükle</string>
+    <string name="glass_reload_hint">Root erişimi gerekir. One UI Home hemen açılır. Samsung Capture bir sonraki ekran görüntüsünü aldığınızda veya ekran kaydını başlattığınızda yeniden çalışır.</string>
+    <string name="glass_reload_working">Yeniden yükleniyor…</string>
+    <string name="glass_reload_home_ready">One UI Home yeniden başlatıldı.</string>
+    <string name="glass_reload_capture_ready">Samsung Capture bir sonraki ekran görüntüsünü aldığınızda veya ekran kaydını başlattığınızda yeniden başlar.</string>
+    <string name="glass_reload_capture_busy">Ekran kaydını veya ekran paylaşımını sonlandırıp tekrar deneyin.</string>
+    <string name="glass_reload_root_required">Galaxy Glass Tools\'a root erişimi verip tekrar deneyin.</string>
+    <string name="glass_reload_failed">Bileşen yeniden yüklenemedi.</string>
+</resources>

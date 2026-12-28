@@ -12,8 +12,8 @@
     <string name="glass_tint">玻璃著色</string>
     <string name="glass_tint_hint">向左更透明，向右顏色更深。</string>
     <string name="glass_preview">玻璃效果預覽</string>
-    <string name="glass_requirements_home_only">在 Android 15 上，請在 Xposed 管理器中為 One UI 主螢幕啟用模組，接著重新開啟主螢幕，為底部固定列與長按選單套用玻璃效果。</string>
-    <string name="glass_requirements">實驗功能。更改圖塊設定後，請重新開啟快速設定面板。在 Vector 中為相應介面啟用 SystemUI 或 One UI 主螢幕。</string>
+    <string name="glass_requirements_home_only">在 Android 15 上，請在 Xposed 管理程式中為 One UI 主螢幕啟用此模組，再重新啟動 One UI 主螢幕，即可將玻璃效果套用至底部固定列和長按選單。</string>
+    <string name="glass_requirements">請在 Xposed 管理程式中為 SystemUI、One UI 主螢幕和 Samsung Capture 啟用此模組，再重新啟動各個程序，即可套用玻璃效果。</string>
     <string name="glass_preview_only">此裝置僅支援預覽。實際套用需要執行 One UI 9 BZI9 的 SM-S948Q。</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">需要重新載入</string>
@@ -63,11 +63,11 @@
     <string name="glass_settings_preview_only">此裝置僅支援預覽。</string>
     <string name="glass_pip_playback_position">播放位置</string>
     <string name="glass_crash_guard_title">當機保護</string>
-    <string name="glass_crash_guard_summary">啟動期間連續當機時會自動暫停鉤子。可在此解除所有宿主的當機保護鎖定。</string>
-    <string name="glass_crash_guard_reset">解除當機保護</string>
-    <string name="glass_crash_guard_reset_confirm">解除 System UI、One UI 主螢幕、截圖工具與系統應用程式的當機保護？</string>
-    <string name="glass_crash_guard_reset_action">解除</string>
-    <string name="glass_crash_guard_reset_failed">無法儲存當機保護重設設定。</string>
-    <string name="glass_crash_guard_reset_done">已解除當機保護，重新載入或重新開啟目標應用程式即可生效。</string>
+    <string name="glass_crash_guard_summary">如果應用程式在啟動時連續當機，模組會自動暫停對該應用程式的 Hook。重設後，所有受影響的應用程式都會在下次啟動或重新載入時解除封鎖。</string>
+    <string name="glass_crash_guard_reset">重設當機保護</string>
+    <string name="glass_crash_guard_reset_confirm">要解除當機保護對 SystemUI、One UI 主螢幕、Samsung Capture 和系統應用程式的封鎖嗎？</string>
+    <string name="glass_crash_guard_reset_action">重設</string>
+    <string name="glass_crash_guard_reset_failed">無法儲存當機保護的重設要求。</string>
+    <string name="glass_crash_guard_reset_done">已重設當機保護。請重新載入或重新開啟受影響的應用程式，讓變更生效。</string>
     <string name="dynamic_ui">Material You</string>
 </resources>

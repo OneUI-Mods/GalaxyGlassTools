@@ -1,0 +1,18 @@
+<resources>
+    <string name="license_search">Cari pustaka atau lisensi</string>
+    <string name="license_no_results">Tidak ada lisensi yang cocok</string>
+    <string name="license_source">Lihat kode sumber asli</string>
+    <string name="license_browser_unavailable">Tidak ada browser yang tersedia.</string>
+    <string name="license_artifact_summary">%1$s · %2$s · %3$s</string>
+    <string name="license_reference">%1$s · %2$s · %3$s (API hanya saat kompilasi)</string>
+    <string name="glass_reload_title">Muat ulang komponen</string>
+    <string name="glass_reload_home">Mulai ulang One UI Home</string>
+    <string name="glass_reload_capture">Muat ulang Samsung Capture</string>
+    <string name="glass_reload_hint">Memerlukan akses root. One UI Home akan langsung terbuka kembali. Samsung Capture akan berjalan lagi saat Anda mengambil tangkapan layar atau mulai merekam layar.</string>
+    <string name="glass_reload_working">Memuat ulang…</string>
+    <string name="glass_reload_home_ready">One UI Home telah dimulai ulang.</string>
+    <string name="glass_reload_capture_ready">Samsung Capture akan dimulai ulang saat Anda mengambil tangkapan layar atau mulai merekam layar.</string>
+    <string name="glass_reload_capture_busy">Akhiri sesi perekaman atau berbagi layar, lalu coba lagi.</string>
+    <string name="glass_reload_root_required">Berikan akses root ke Galaxy Glass Tools, lalu coba lagi.</string>
+    <string name="glass_reload_failed">Komponen tidak dapat dimuat ulang.</string>
+</resources>

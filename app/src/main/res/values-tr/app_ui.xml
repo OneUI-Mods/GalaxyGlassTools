@@ -1,0 +1,11 @@
+<resources>
+    <string name="material_you_summary">Uygulama renklerini duvar kâğıdıyla eşleştir. Bu seçenek kapalıyken varsayılan mavi tema kullanılır.</string>
+    <string name="material_you_unavailable">Bu cihaz dinamik renkleri desteklemiyor. Varsayılan mavi tema kullanılıyor.</string>
+    <string name="catalog_summary">Uygulamanın ve açık kaynaklı kitaplıkların lisansları (%1$d)</string>
+    <string name="catalog_app">Bu uygulama</string>
+    <string name="catalog_libraries">Açık kaynaklı kitaplıklar</string>
+    <string name="catalog_search">Ada, lisansa veya kimliğe göre ara</string>
+    <string name="catalog_empty">Eşleşen lisans bulunamadı</string>
+    <string name="catalog_copied">Kopyalandı</string>
+    <string name="catalog_reference">Yalnızca referans amaçlıdır · uygulamaya dahil değildir</string>
+</resources>
