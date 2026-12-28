@@ -1,21 +1,29 @@
 # Galaxy Glass Tools
 
-[日本語](README.md) · [English](README.en.md) · [開発者向け](docs/development.md)
+日本語 · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 GalaxyのSystemUI、One UIホーム、Samsung Capture、画面を持つシステムアプリにガラス効果を適用するVector／libxposed対応モジュールです。クイックパネル、通知とロック画面、音量パネル、ホームのフォルダやドック、撮影の操作画面を個別に切り替えられます。
 
 ## 対応環境
 
-Android 15（API 35）以降のGalaxyにインストールできます。対象アプリのクラス・メソッド・フィールドを動的に照合し、条件を満たしたガラス効果を個別に適用します。
+Android 15（API 35）以降の `arm64-v8a` 対応Galaxyにインストールできます（`targetSdk 37`）。対象アプリのクラス・メソッド・フィールドを動的に照合し、条件を満たしたガラス効果を個別に適用します。
 
 - **Android 15以降** ではOne UIホームのドックと長押しメニューに対応します。
 - **Android 16以降** では、One UIホームのフォルダや各種メニュー、Edgeパネルの設定画面、SystemUI、Samsung Captureにも対応します。ほかのシステムアプリも適用範囲に一括追加できます。
 
-ドックは必要なメソッドを個別に照合するため、ホームのほかの効果が使えない場合でも動作することがあります。`v0.4.65` では、アプリの開閉や切り替えのアニメーション中も、ドックのガラス背景が壁紙の拡大・縮小や位置の変化に滑らかに追従します。
+ドックは必要なメソッドを個別に照合するため、ホームのほかの効果が使えない場合でも動作することがあります。アプリの開閉や切り替えのアニメーション中も、ドックのガラス背景が壁紙の拡大・縮小や位置の変化に滑らかに追従します。
+
+## 対応言語
+
+アプリUIは以下の **10言語** に対応しています。
+
+- English (`en`) / 日本語 (`ja`) / 한국어 (`ko`) / 简体中文 (`zh-CN`) / 繁體中文 (`zh-TW`) / Русский (`ru`) / Português (Brasil) (`pt-BR`) / Bahasa Indonesia (`id`) / Türkçe (`tr`) / Español (`es`)
+
+初期設定では端末の言語に従います。Android 13 以降の **システム設定 → アプリ → Galaxy Glass Tools → 言語** から、アプリ単位で表示言語を変更できます。
 
 ## インストールと設定
 
-1. Galaxy Glass Toolsをインストールします。モジュールを有効にする前でも、アプリ内でガラス効果をプレビューできます。
+1. [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) または [GitHub Releases](https://github.com/OneUI-Mods/GalaxyGlassTools/releases/latest) から署名済みリリースAPKをインストールします。モジュールを有効にする前でも、アプリ内でガラス効果をプレビューできます。
 2. 旧アプリから移行する場合は、One UI Home Tweaksを0.21.52、Galaxy Capture Toolsを0.4.15以降に更新します。ガラスの設定は一度だけ引き継がれます。
 3. Vectorなどのlibxposed API 102対応マネージャーでGalaxy Glass Toolsを有効にし、SystemUI、One UIホーム、Samsung Captureから使う対象を選びます。
 4. 「適用先」タブで使う機能を選びます。ほかのシステムアプリにも適用する場合は「システムアプリを一括で適用範囲に追加」を押し、マネージャーで許可します。
@@ -42,10 +50,18 @@ Chromeのレンダラーなどの孤立プロセスと、Google Play 開発者�
 - **オープンソースライセンス** — [アプリ本体のライセンス](LICENSE)と[オープンソースライブラリのライセンス](THIRD_PARTY_NOTICES.md)を同じ画面で検索し、各ライセンスの全文を閲覧・コピーできます。同じ Apache License 2.0 の本文は複数のライブラリで共有しています。
 - **クラッシュ保護を解除** — すべての対象アプリのブロックを手動で解除します。解除後は対象アプリを開き直すか、プロセスを再読み込みしてください。
 
-## クラッシュ保護と軽量化
+## クラッシュ保護・省電力・軽量化
 
 クラッシュ保護（CrashGuard）は、起動直後のクラッシュが続くと該当プロセスのフックを自動停止します。バックグラウンドでの応答停止（ANR）はカウントしません。モジュールまたは対象アプリのバージョンが変わると、そのプロセスの保護状態を自動でリセットします。
 
+画面が静止している間は、ライブ背景キャプチャの更新間隔を段階的に最大1秒まで延ばして省電力化しています。
+
 クイックパネルのタイル（QuickTiles）などは、DexKitでフック対象を動的に照合します。結果を機能ごとにメモリとストレージにキャッシュし、同じ解析の繰り返しを抑えます。
 
-リリース版では、R8でDEXを縮小し、Vectorの適用対象となるプロセスごとのDEXメモリ使用量を削減しています。未使用リソースと不要なメタデータを削除し、ネイティブライブラリを `arm64-v8a` に限定することで、APKサイズも抑えています。
+リリース版では、R8でDEXを縮小し、Vectorの適用対象となるプロセスごとのDEXメモリ使用量を削減しています。未使用リソースと不要なメタデータを削除し、`localeFilters` で対応10ロケールのみを収録、ネイティブライブラリを `arm64-v8a` に限定することでAPKサイズも抑えています。
+
+## 開発・ライセンス
+
+設計やビルド手順の詳細は[開発者向けドキュメント](docs/development.md)を参照してください。
+
+本アプリは[MIT License](LICENSE)で公開しています。依存ライブラリのライセンスは[第三者ライセンス](THIRD_PARTY_NOTICES.md)で確認できます。

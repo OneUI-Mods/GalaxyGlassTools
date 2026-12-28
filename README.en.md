@@ -1,21 +1,29 @@
 # Galaxy Glass Tools
 
-[日本語](README.md) · [English](README.en.md) · [Developer guide](docs/development.md)
+[日本語](README.md) · English · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Galaxy Glass Tools is a Vector/libxposed module that adds glass effects to Galaxy SystemUI, One UI Home, Samsung Capture, and system apps with screens. You can configure the Quick Panel, notifications and lock screen, volume panel, Home folders and dock, and capture controls independently.
 
 ## Compatibility
 
-Galaxy Glass Tools runs on Galaxy devices with Android 15 (API 35) or later. It checks each target app's classes, methods, and fields at runtime and applies each effect only when its requirements are met.
+Galaxy Glass Tools runs on `arm64-v8a` Galaxy devices with Android 15 (API 35) or later (`targetSdk 37`). It checks each target app's classes, methods, and fields at runtime and applies each effect only when its requirements are met.
 
 - **Android 15 and later** — Glass effects are available for the One UI Home dock and long-press menu.
 - **Android 16 and later** — Glass effects also extend to One UI Home folders and menus, Edge panel settings, SystemUI, and Samsung Capture. You can add other system apps to the scope in bulk.
 
-The dock checks its own method signatures, so it can work even when other Home effects are unavailable. In `v0.4.65`, the dock's glass background smoothly follows the wallpaper as it zooms and shifts when you open, close, or switch apps.
+The dock checks its own method signatures, so it can work even when other Home effects are unavailable. The dock's glass background smoothly follows the wallpaper as it zooms and shifts when you open, close, or switch apps.
+
+## Supported languages
+
+The app UI supports **10 locales**:
+
+- English (`en`), 日本語 (`ja`), 한국어 (`ko`), 简体中文 (`zh-CN`), 繁體中文 (`zh-TW`), Русский (`ru`), Português (Brasil) (`pt-BR`), Bahasa Indonesia (`id`), Türkçe (`tr`), and Español (`es`).
+
+By default, the app follows your device language. On Android 13 and later, you can set a per-app language under **Settings → Apps → Galaxy Glass Tools → Language**.
 
 ## Installation and setup
 
-1. Install Galaxy Glass Tools. You can preview glass effects in the app before enabling the module.
+1. Install the signed release APK from [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyGlassTools/releases/latest). You can preview glass effects in the app before enabling the module.
 2. If migrating, update One UI Home Tweaks to 0.21.52 and Galaxy Capture Tools to 0.4.15 or later. Galaxy Glass Tools imports your previous glass settings once.
 3. Enable Galaxy Glass Tools in Vector or another libxposed API 102 manager and select SystemUI, One UI Home, and Samsung Capture as needed.
 4. Choose the features you want in the **Targets** tab. To include other system apps, select **Add all system apps to scope** and approve the request in your manager.
@@ -42,10 +50,18 @@ Authentication screens, protected windows, and the keyboard during password entr
 - **Open-source licenses** — Search the [app license](LICENSE) and [open-source library licenses](THIRD_PARTY_NOTICES.md) on one screen. Open any license to read or copy the full text. Libraries with identical Apache License 2.0 terms share a single copy of the license text.
 - **Reset crash protection** — Manually clear blocks for all target apps. Reopen the affected apps or reload their processes to apply the reset.
 
-## Crash protection and performance
+## Crash protection, power saving, and performance
 
 CrashGuard automatically pauses hooks in a process that repeatedly crashes just after startup. Background ANRs do not count as startup crashes. Protection resets automatically when the module or the target app changes version.
 
+While the screen is idle, live backdrop capture gradually backs off to 1-second intervals to reduce power consumption.
+
 The module uses DexKit to dynamically locate hook targets for features such as Quick Panel tiles (QuickTiles). It caches results for each feature in memory and on disk to avoid repeated scans.
 
-Release builds use R8 to shrink DEX code, reducing DEX memory use in each process within the Vector scope. To keep the APK small, these builds remove unused resources and unnecessary metadata and package native libraries only for `arm64-v8a`.
+Release builds use R8 to shrink DEX code, reducing DEX memory use in each process within the Vector scope. To keep the APK small, these builds remove unused resources and unnecessary metadata, limit locales to the 10 supported languages via `localeFilters`, and package native libraries only for `arm64-v8a`.
+
+## Development and license
+
+See the [Developer guide](docs/development.md) for architecture and build details.
+
+Galaxy Glass Tools is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses.
