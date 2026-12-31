@@ -47,7 +47,8 @@ internal class GlassFolderIcons(
 
     private val pending = ArrayDeque<Pending>()
     private val requested = WeakHashMap<Any, WeakReference<BitmapDrawable>>()
-    private var queued = false
+    private var previewFrame: Choreographer.FrameCallback? = null
+    private val handles = mutableListOf<ModernHook.Handle>()
     private val capture = ThreadLocal<Capture>()
     private val folderDraw = ThreadLocal<DrawHost>()
     private val scenes = WeakHashMap<Any, Scene>()
@@ -55,6 +56,7 @@ internal class GlassFolderIcons(
     private val contours = mutableMapOf<Int, Path>()
     private val reported = mutableSetOf<Placement>()
     @Volatile private var failed = false
+    @Volatile private var retired = false
 
     init {
         fun type(name: String) = DexSymbols.findClass("com.honeyspace.ui.common.iconview.$name", false, loader)
@@ -78,7 +80,6 @@ internal class GlassFolderIcons(
         }
         check(getters.any { it.returnType == Drawable::class.java })
         check(childPreview.returnType == Bitmap::class.java && getStockComposite.returnType == Drawable::class.java)
-        val handles = mutableListOf<ModernHook.Handle>()
         try {
             // 一枚のビットマップに合成される前に標準の入力を両方保持する。
             ModernHook.deoptimize(build)
@@ -89,7 +90,7 @@ internal class GlassFolderIcons(
                 result
             }
             handles += ModernHook.aroundMethod(build) { chain ->
-                if (failed) return@aroundMethod chain.proceed()
+                if (retired || failed) return@aroundMethod chain.proceed()
                 val stockBackground = chain.args[0] as? Bitmap ?: return@aroundMethod chain.proceed()
                 val current = Capture(chain.thisObject, stockBackground)
                 val previous = capture.get()
@@ -99,7 +100,9 @@ internal class GlassFolderIcons(
                     val stock = getStockComposite.invoke(current.supplier) as? BitmapDrawable
                     val icons = current.icons
                     if (stock != null && icons != null && !icons.isRecycled && icons.width <= 384 && icons.height <= 384) {
-                        synchronized(scenes) { scenes[current.supplier] = Scene(stock, stockBackground, icons) }
+                        synchronized(scenes) {
+                            if (!retired) scenes[current.supplier] = Scene(stock, stockBackground, icons)
+                        }
                     }
                     result
                 } finally {
@@ -108,7 +111,7 @@ internal class GlassFolderIcons(
             }
             handles += ModernHook.aroundMethod(draw) { chain ->
                 val view = chain.thisObject as View
-                if (!folderView.isInstance(view) || failed || level() <= 0 || view.display?.displayId != 0 ||
+                if (retired || !folderView.isInstance(view) || failed || level() <= 0 || view.display?.displayId != 0 ||
                     !(chain.args[0] as Canvas).isHardwareAccelerated) return@aroundMethod chain.proceed()
                 val ancestor = (getAncestor.invoke(view) as? Enum<*>)?.name
                 val placement = placementOf(view, ancestor) ?: return@aroundMethod chain.proceed()
@@ -128,7 +131,7 @@ internal class GlassFolderIcons(
                     val result = chain.proceed()
                     val view = folderDraw.get()?.view ?: return@aroundMethod result
                     val source = chain.thisObject
-                    if (failed || level() <= 0 || result !is BitmapDrawable || result is Plate ||
+                    if (retired || failed || level() <= 0 || result !is BitmapDrawable || result is Plate ||
                         locked.invoke(source) == true || onlyIcons.invoke(source) == true) return@aroundMethod result
                     try {
                         val scene = synchronized(scenes) { scenes[source] }
@@ -154,7 +157,7 @@ internal class GlassFolderIcons(
                 }
             }
         } catch (error: Throwable) {
-            handles.asReversed().forEach { it.unhook() }
+            close()
             throw error
         }
     }
@@ -174,7 +177,29 @@ internal class GlassFolderIcons(
         else -> null
     }
 
-    fun idleForHotReload() = !queued
+    fun idleForHotReload() = previewFrame == null
+
+    fun close() {
+        if (retired) return
+        retired = true
+        handles.releaseHooks()
+        previewFrame?.let { frame ->
+            runCatching { Choreographer.getInstance().removeFrameCallback(frame) }
+                .onFailure { HookEntry.log("GLASS_FOLDER_FRAME_RETIRE ${it.javaClass.simpleName}") }
+        }
+        previewFrame = null
+        pending.clear()
+        requested.clear()
+        capture.remove()
+        folderDraw.remove()
+        // 標準の描画処理と共有する画像は破棄せず、参照だけを手放す。
+        synchronized(scenes) { scenes.clear() }
+        contours.clear()
+        reported.clear()
+        val views = seen.snapshotKeys()
+        seen.clear()
+        views.filter(View::isAttachedToWindow).forEach(View::invalidate)
+    }
 
     fun refresh() = seen.snapshotKeys().filter(View::isAttachedToWindow).forEach(View::invalidate)
 
@@ -186,14 +211,14 @@ internal class GlassFolderIcons(
     ) {
         // モジュール起動前に作成済みのフォルダ画像には標準のプレビューを一度だけ要求する。
         // 保存済みの画像を変更せず、フレームごとに一つずつ取得する。
-        if (requested[source]?.get() === original) return
+        if (retired || requested[source]?.get() === original) return
         if (pending.size >= 48) return
         requested[source] = WeakReference(original)
         pending.addLast(Pending(view, source, original))
-        if (queued) return
-        queued = true
-        Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
+        if (previewFrame != null) return
+        val frame = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
+                if (retired || previewFrame !== this) return
                 if (failed || level() <= 0) {
                     for (request in pending) {
                         val supplier = request.supplier.get() ?: continue
@@ -222,9 +247,11 @@ internal class GlassFolderIcons(
                 } else if (model != null && requested[model]?.get() === expected) {
                     requested.remove(model)
                 }
-                if (pending.isEmpty()) queued = false else Choreographer.getInstance().postFrameCallback(this)
+                if (pending.isEmpty()) previewFrame = null else Choreographer.getInstance().postFrameCallback(this)
             }
-        })
+        }
+        Choreographer.getInstance().postFrameCallback(frame)
+        previewFrame = frame
     }
 
     private fun disable(error: Exception) {
@@ -309,7 +336,7 @@ internal class GlassFolderIcons(
             val host = folderDraw.get()
             val model = supplier.get()
             val strength = level()
-            if (host == null || model == null || strength <= 0 || failed || !canvas.isHardwareAccelerated ||
+            if (retired || host == null || model == null || strength <= 0 || failed || !canvas.isHardwareAccelerated ||
                 bounds.isEmpty || scene.background?.isRecycled == true || scene.icons.isRecycled) {
                 super.draw(canvas)
                 return

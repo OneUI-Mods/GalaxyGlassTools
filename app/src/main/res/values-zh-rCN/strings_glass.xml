@@ -14,7 +14,7 @@
     <string name="glass_preview">玻璃效果预览</string>
     <string name="glass_requirements_home_only">在 Android 15 上，请在 Xposed 管理器中为 One UI 主屏幕启用模块，然后重新打开主屏幕，为底部固定栏和长按菜单应用玻璃效果。</string>
     <string name="glass_requirements">请在 Xposed 管理器中为 SystemUI、One UI 主屏幕和 Samsung Capture 启用此模块，然后重启各个进程以应用玻璃效果。</string>
-    <string name="glass_preview_only">此设备仅支持预览。实际应用需要运行 One UI 9 BZI9 的 SM-S948Q。</string>
+    <string name="glass_preview_only">此设备仅支持预览。</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">需要重新载入</string>
     <string name="glass_state_pending">等待首帧绘制</string>

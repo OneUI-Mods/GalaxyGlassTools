@@ -8,12 +8,11 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
-import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Tracks only the native buttons selected by the PiP layout catalog. */
+/** PiP のレイアウトで特定した標準ボタンだけを追跡する。 */
 internal class GlassPipControls {
     private class Button(val effect: GlassSystemSurfaceEffect) {
         var artwork: VectorDrawable? = null
@@ -25,29 +24,42 @@ internal class GlassPipControls {
 
     private class Row(val originallyClipped: Boolean, var buttons: Int)
 
-    private val buttons = Collections.synchronizedMap(WeakHashMap<View, Button>())
+    private val handles = mutableListOf<ModernHook.Handle>()
+    private val buttons = WeakHashMap<View, Button>()
+    private var retired = false
     private val actionRows = WeakHashMap<ViewGroup, Row>()
     private val vector by lazy { runCatching { VectorPaths() }.getOrNull() }
     private var blur: PipBlur? = null
 
     init {
+        try {
+            install()
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
+
+    private fun button(view: View): Button? = synchronized(buttons) { buttons[view] }
+
+    private fun install() {
         val coordinates = Float::class.javaPrimitiveType
-        ModernHook.aroundMethod(View::class.java.getMethod("drawableHotspotChanged", coordinates, coordinates)) { chain ->
+        handles += ModernHook.aroundMethod(View::class.java.getMethod("drawableHotspotChanged", coordinates, coordinates)) { chain ->
             val view = chain.thisObject as? View
-            if (view != null) buttons[view]?.effect?.setPipHotspot(chain.args[0] as Float, chain.args[1] as Float)
+            if (view != null) button(view)?.effect?.setPipHotspot(chain.args[0] as Float, chain.args[1] as Float)
             chain.proceed()
         }
-        ModernHook.aroundMethod(View::class.java.getMethod("setPressed", Boolean::class.javaPrimitiveType)) { chain ->
+        handles += ModernHook.aroundMethod(View::class.java.getMethod("setPressed", Boolean::class.javaPrimitiveType)) { chain ->
             val view = chain.thisObject as? View
             val result = chain.proceed()
-            if (view != null) buttons[view]?.effect?.setPipPressed(view, view.isPressed && view.isEnabled)
+            if (view != null) button(view)?.effect?.setPipPressed(view, view.isPressed && view.isEnabled)
             result
         }
         runCatching {
             PipBlur().also { native ->
-                ModernHook.aroundMethod(native.setInfo) { chain ->
+                handles += ModernHook.aroundMethod(native.setInfo) { chain ->
                     val view = chain.thisObject as? View ?: return@aroundMethod chain.proceed()
-                    val button = buttons[view] ?: return@aroundMethod chain.proceed()
+                    val button = button(view) ?: return@aroundMethod chain.proceed()
                     val stock = chain.args[0]
                     if (stock != null && stock === button.appliedBlur) return@aroundMethod chain.proceed()
                     val clearer = stock?.let { runCatching { native.clearer(it) }.getOrNull() }
@@ -62,7 +74,8 @@ internal class GlassPipControls {
         }
     }
 
-    fun attach(view: View, effect: GlassSystemSurfaceEffect) {
+    fun attach(view: View, effect: GlassSystemSurfaceEffect) = synchronized(buttons) {
+        if (retired) return@synchronized
         val button = buttons.getOrPut(view) {
             Button(effect).also { binding ->
                 val native = blur
@@ -76,16 +89,16 @@ internal class GlassPipControls {
                         native.setInfo.invoke(view, clearer)
                         binding.stockBlur = stock
                         binding.appliedBlur = clearer
-                    }
+                    }.onFailure { HookEntry.log("GLASS_PIP_BUTTON_BLUR_UNAVAILABLE ${it.javaClass.simpleName}") }
                 }
             }
         }
         updateArtwork(view, button)
-        effect.setPipPressed(view, view.isPressed && view.isEnabled)
+        button.effect.setPipPressed(view, view.isPressed && view.isEnabled)
     }
 
     fun refreshArtwork(view: View) {
-        buttons[view]?.let { updateArtwork(view, it) }
+        synchronized(buttons) { buttons[view]?.let { updateArtwork(view, it) } }
     }
 
     private fun updateArtwork(view: View, button: Button) {
@@ -99,20 +112,48 @@ internal class GlassPipControls {
     }
 
     fun detach(view: View) {
-        val button = buttons.remove(view) ?: return
+        val button = synchronized(buttons) { buttons.remove(view) } ?: return
+        restore(view, button)
+    }
+
+    private fun restore(view: View, button: Button) {
         runCatching { button.disk?.restore() }
-        releaseActionExpansion(button.rows)
+            .onFailure { HookEntry.log("GLASS_PIP_ARTWORK_RETIRE ${it.javaClass.simpleName}") }
+        runCatching { releaseActionExpansion(button.rows) }
+            .onFailure { HookEntry.log("GLASS_PIP_ROW_RETIRE ${it.javaClass.simpleName}") }
         val native = blur
         if (native != null && button.appliedBlur != null) {
             runCatching {
                 if (native.currentInfo(view) === button.appliedBlur) native.setInfo.invoke(view, button.stockBlur)
+            }.onFailure { HookEntry.log("GLASS_PIP_BLUR_RETIRE ${it.javaClass.simpleName}") }
+        }
+    }
+
+    fun close() {
+        val remaining = synchronized(buttons) {
+            if (retired) return
+            retired = true
+            buttons.snapshotPairs().also { buttons.clear() }
+        }
+        handles.releaseHooks()
+        for ((view, button) in remaining) {
+            restore(view, button)
+            runCatching { button.effect.restore(view) }
+                .onFailure { HookEntry.log("GLASS_PIP_BUTTON_RETIRE ${it.javaClass.simpleName}") }
+        }
+        blur = null
+        // 弱参照のボタンが既に回収されていても、残った親のクリップ設定を復元する。
+        synchronized(actionRows) {
+            for ((row, state) in actionRows.snapshotPairs()) {
+                runCatching { if (state.originallyClipped && !row.clipChildren) row.clipChildren = true }
+                    .onFailure { HookEntry.log("GLASS_PIP_ROW_RETIRE ${it.javaClass.simpleName}") }
             }
+            actionRows.clear()
         }
     }
 
     private fun allowActionExpansion(view: View): List<WeakReference<ViewGroup>> {
-        // The native rows are measured to the resting circle. Their drawing clips
-        // crop the pressed ring; their sizes and input bounds can stay intact.
+        // タッチ領域と寸法は維持し、押下時のリングが親の境界で切れないようにする。
         val rows = generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }
             .takeWhile { row ->
                 val rawId = row.id
@@ -155,7 +196,7 @@ internal class GlassPipControls {
         }
     }
 
-    // This is resolved inside SystemUI. Unsupported frameworks keep the original vector.
+    // SystemUI 内で解決できない場合は標準のベクターを維持する。
     @SuppressLint("SoonBlockedPrivateApi")
     private class VectorPaths {
         private val state = VectorDrawable::class.java.getDeclaredField("mVectorState").accessible()
@@ -172,7 +213,7 @@ internal class GlassPipControls {
 
         fun lighten(drawable: VectorDrawable): VectorDisk? {
             val original = firstPath(drawable) ?: return null
-            // The Samsung 24 dp artwork has a black 18% disc as its first path.
+            // Samsung の 24 dp アイコンの先頭パスは不透明度 18% の黒い円。
             if (!fullPath.isInstance(original) || color.invoke(original) != Color.BLACK ||
                 abs((alpha.invoke(original) as Float) - .18f) > .001f) return null
             drawable.mutate()
@@ -218,7 +259,7 @@ internal class GlassPipControls {
             val next = constructor.newInstance(0)
             setRadius.invoke(next, (oldRadius * .64f).roundToInt().coerceAtLeast(1))
             setCorners.invoke(next, shape[0], shape[1], shape[2], shape[3])
-            // Keep a slight luminance reduction behind white glyphs and retain video color.
+            // 白い記号の背後だけ輝度を少し下げて映像の色を保つ。
             setCurve.invoke(next, .08f, 0f, 0f, 255f, 0f, 226f)
             return build.invoke(next)
         }

@@ -144,7 +144,26 @@ class GlassOneUi8ContractsTest {
     }
 
     @Test
-    fun quickMethodsRejectIncompleteHelperBeforeHooking() {
-        assertThrows(NoSuchMethodException::class.java) { LegacyQuickMethods(IncompleteHelper::class.java) }
+    fun quickMethodsIgnoreMissingOrOverloadedRemoval() {
+        val methods = LegacyQuickMethods(IncompleteHelper::class.java)
+        assertEquals("addBarBackground", methods.add.name)
+        assertEquals("setBackGroundDrawable", methods.update.name)
+        assertNull(methods.remove)
+    }
+
+    class AlternateHelper {
+        fun addToBarBackground(view: View, noRipple: Boolean) {}
+        fun setBackGroundDrawable(view: View, color: Int) {}
+    }
+
+    class MissingUpdate {
+        fun addBarBackground(view: View, noRipple: Boolean) {}
+    }
+
+    @Test
+    fun quickMethodsAcceptAlternateAddButRequireBothWriters() {
+        assertEquals("addToBarBackground", LegacyQuickMethods(AlternateHelper::class.java).add.name)
+        assertThrows(NoSuchMethodException::class.java) { LegacyQuickMethods(MissingUpdate::class.java) }
+        assertThrows(NoSuchMethodException::class.java) { LegacyQuickMethods(Any::class.java) }
     }
 }

@@ -28,9 +28,18 @@ internal fun resolveLegacyQuickRadius(outline: Float, fallback: Float, width: In
 }
 
 internal class LegacyQuickMethods(type: Class<*>) {
-    val add = type.getMethod("addBarBackground", View::class.java, Boolean::class.javaPrimitiveType)
+    val add = try {
+        type.getMethod("addBarBackground", View::class.java, Boolean::class.javaPrimitiveType)
+    } catch (_: NoSuchMethodException) {
+        type.getMethod("addToBarBackground", View::class.java, Boolean::class.javaPrimitiveType)
+    }
     val update = type.getMethod("setBackGroundDrawable", View::class.java, Int::class.javaPrimitiveType)
-    val remove = type.getMethod("removeFromBarBackground", View::class.java)
+    val remove = runCatching { type.getMethod("removeFromBarBackground", View::class.java) }.getOrNull()
+}
+
+/** 背景が既に差し替えられていても、旧プレートへの参照だけは解除する。 */
+internal fun releasePlateCallback(stock: Drawable, plate: Drawable.Callback) {
+    if (stock.callback === plate) stock.callback = null
 }
 
 /** Compose 移行前のクイック設定で、SystemUI が登録したバーの背景だけを装飾する。 */
@@ -56,7 +65,7 @@ internal class GlassLegacyQuickTiles(
         try {
             hook(methods.add, ::wrap)
             hook(methods.update, ::wrap)
-            hook(methods.remove, ::restore)
+            methods.remove?.let { hook(it, ::restore) }
         } catch (error: Throwable) {
             close()
             throw error
@@ -91,9 +100,10 @@ internal class GlassLegacyQuickTiles(
 
     private fun wrap(view: View) {
         if (retired) return
-        val stock = view.background ?: return
+        val stock = view.background ?: return restore(view)
         // 登録処理の中からも背景更新が呼ばれるため、同じ背景を二重に包まない。
         if (stock is QuickPlate) return
+        restore(view)
         val plate = QuickPlate(view, stock)
         plates[view] = plate
         view.background = plate
@@ -102,6 +112,7 @@ internal class GlassLegacyQuickTiles(
 
     private fun restore(view: View) {
         val plate = plates.remove(view) ?: return
+        releasePlateCallback(plate.stock, plate)
         if (view.background === plate) view.background = plate.stock
     }
 

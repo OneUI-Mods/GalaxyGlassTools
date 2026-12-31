@@ -355,7 +355,7 @@ internal class CompactGlassDock(
             GlassDockWallpaper(view, main, worker, it, ::backdropChanged)
         }
         private val stream = (view as? RelativeLayout)?.let {
-            GlassDockStream(it, main, worker, material, ::streamChanged, contentAlpha).apply {
+            GlassDockStream.create(it, main, worker, material, ::streamChanged, contentAlpha)?.apply {
                 onWallpaperScaleChanged(wallpaperMonitor.currentScale, wallpaperMonitor.animating)
             }
         }

@@ -30,6 +30,12 @@ import kotlin.math.roundToInt
 internal fun needsSurfaceRefresh(visible: Boolean, legacyOwnsBackground: Boolean, hasEffect: Boolean): Boolean =
     (visible && !legacyOwnsBackground) != hasEffect
 
+internal fun isQuickBarLayout(name: String): Boolean = when (name) {
+    "qs_panel_multi_sim_preffered_slot", "qs_quick_control_bar",
+    "qspanel_media_devices_bar_layout", "sec_media_view" -> true
+    else -> false
+}
+
 /** レイアウト生成時に対象の SystemUI プレートにガラス効果を追加する。 */
 @RequiresApi(33)
 internal class GlassSystemSurfaces(
@@ -162,6 +168,8 @@ internal class GlassSystemSurfaces(
                 scope.onViewDetachedFromWindow(view)
             }.onFailure { HookEntry.log("GLASS_SYSTEM_SCOPE_RETIRE ${it.javaClass.simpleName}") }
         }
+        runCatching { pipControls?.close() }
+            .onFailure { HookEntry.log("GLASS_PIP_CONTROLS_RETIRE ${it.javaClass.simpleName}") }
         scopes.clear()
         owners.clear()
         windows.clear()
@@ -464,7 +472,7 @@ internal class GlassSystemSurfaces(
         private var panelStrength = -1
         private val hasPipButtons = spec.targets.any { it.pipButton }
         private val isPipMenu = spec.name == "pip_menu" || spec.name == "sem_pip_menu"
-        private val isQuickBar = spec.name == "qs_panel_multi_sim_preffered_slot" || spec.name == "qs_quick_control_bar"
+        private val isQuickBar = isQuickBarLayout(spec.name)
         private val watchPanel = isQuickBar || spec.name in EXISTING_PANEL_PLATES
         private var pipProgress: GlassPipProgress? = null
         // 制御部とコンテナの準備前にメニューが開いたときは後続フレームで再試行する。
@@ -526,14 +534,18 @@ internal class GlassSystemSurfaces(
             if (current != panelStrength || ((hasPipButtons || isQuickBar) && current > 0 && targetsChanged(root))) refresh()
         }
 
-        private fun targetsChanged(root: View): Boolean = spec.targets.any { anchor ->
-            val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id)
-            val hasEffect = target != null && target in effects
-            // バーの対象は一つだけなので、列が削除・交換された場合も古い効果を解放する。
-            if (isQuickBar && !hasEffect && effects.isNotEmpty()) return@any true
-            if (target == null) return@any false
-            val visible = target.isShown && target.width > 0 && target.height > 0
-            needsSurfaceRefresh(visible, isQuickBar && GlassLegacyQuickTiles.ownsActiveBackground(target), hasEffect)
+        private fun targetsChanged(root: View): Boolean {
+            var retained = 0
+            for (anchor in spec.targets) {
+                val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id) ?: continue
+                val hasEffect = target in effects
+                if (hasEffect) retained++
+                val visible = target.isShown && target.width > 0 && target.height > 0
+                val owned = isQuickBar && GlassLegacyQuickTiles.ownsActiveBackground(target)
+                if (needsSurfaceRefresh(visible, owned, hasEffect)) return true
+            }
+            // メディアバーには複数の対象がある。削除・交換された列の効果だけが残る場合も解放する。
+            return isQuickBar && retained < effects.size
         }
 
         override fun onLayoutChange(

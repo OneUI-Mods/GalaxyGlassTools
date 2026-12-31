@@ -25,8 +25,8 @@ android {
         applicationId = "net.ryuya_dev.galaxyglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 105
-        versionName = "0.4.81"
+        versionCode = 106
+        versionName = "0.4.82"
         ndk {
             // Galaxy 実機は 64bit arm64-v8a 専用のため不要 ABI（libdexkit 等）を除外して APK を軽量化
             abiFilters += "arm64-v8a"
@@ -100,6 +100,7 @@ dependencies {
     implementation("com.google.android.material:material:1.14.0")
     testImplementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("io.github.libxposed:api:102.0.0")
 }
 

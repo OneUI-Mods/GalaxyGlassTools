@@ -14,7 +14,7 @@
     <string name="glass_preview">Pratinjau efek kaca</string>
     <string name="glass_requirements_home_only">Di Android 15, aktifkan modul untuk One UI Home di pengelola Xposed, lalu mulai ulang One UI Home. Efek kaca akan diterapkan pada dock dan menu yang muncul saat Anda menekan lama ikon.</string>
     <string name="glass_requirements">Aktifkan modul untuk SystemUI, One UI Home, dan Samsung Capture di pengelola Xposed, lalu mulai ulang setiap proses tersebut untuk menerapkan efek kaca.</string>
-    <string name="glass_preview_only">Perangkat ini hanya mendukung pratinjau. Untuk menerapkan efek kaca, Anda memerlukan SM-S948Q dengan One UI 9 (build BZI9).</string>
+    <string name="glass_preview_only">Perangkat ini hanya mendukung pratinjau.</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">Komponen perlu dimulai ulang</string>
     <string name="glass_state_pending">Menunggu render pertama</string>

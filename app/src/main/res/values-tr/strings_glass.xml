@@ -14,7 +14,7 @@
     <string name="glass_preview">Cam efekti önizlemesi</string>
     <string name="glass_requirements_home_only">Android 15\'te Xposed yöneticisinde One UI Home için modülü etkinleştirin ve One UI Home\'u yeniden başlatın. Cam efekti, favoriler çubuğuna ve uzun basınca açılan menüye uygulanır.</string>
     <string name="glass_requirements">Xposed yöneticisinde SystemUI, One UI Home ve Samsung Capture için modülü etkinleştirin. Cam efektini uygulamak için bu işlemlerin her birini yeniden başlatın.</string>
-    <string name="glass_preview_only">Bu cihazda yalnızca önizleme kullanılabilir. Efekti uygulamak için One UI 9 (BZI9) yüklü bir SM-S948Q gerekir.</string>
+    <string name="glass_preview_only">Bu cihazda yalnızca önizleme kullanılabilir.</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">Bileşenin yeniden başlatılması gerekiyor</string>
     <string name="glass_state_pending">İlk çizim bekleniyor</string>

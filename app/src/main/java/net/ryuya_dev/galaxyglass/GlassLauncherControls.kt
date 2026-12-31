@@ -402,10 +402,12 @@ internal class GlassLauncherControls(
         // 初期化メソッドを特定できない場合も、既存ビューの走査から背景を検出する。
         largeFolderType = folder
         findLargeFolder = find
-        val observer = DexSymbols.findClass("com.honeyspace.common.interfaces.BlurObserverManager", false, loader)
+        val observer = runCatching {
+            DexSymbols.findClass("com.honeyspace.common.interfaces.BlurObserverManager", false, loader)
+        }.getOrNull()
         val style = DexSymbols.findClass("com.honeyspace.sdk.source.entity.SpannableStyle", false, loader)
         val setup = findLargeFolderSetupMethod(folder, observer, style) ?: run {
-            if (!DexSymbols.isReviewedStock(loader)) return
+            if (observer == null || !DexSymbols.isReviewedStock(loader)) return
             val model = DexSymbols.findClass("vb.j0", false, loader)
             folder.getDeclaredMethod("u", model, observer, style, java.lang.Integer.TYPE)
         }
@@ -1019,11 +1021,12 @@ internal class GlassLauncherControls(
         }
 
         /** 第1引数のモデル名に依存せず、残りの引数が一致する唯一のインスタンスメソッドを選ぶ。 */
-        internal fun findLargeFolderSetupMethod(folder: Class<*>, observer: Class<*>, style: Class<*>): Method? =
+        internal fun findLargeFolderSetupMethod(folder: Class<*>, observer: Class<*>?, style: Class<*>): Method? =
             folder.declaredMethods.singleOrNull { method ->
                 !Modifier.isStatic(method.modifiers) && method.parameterCount == 4 &&
                     method.parameterTypes.let { types ->
-                        types[1] == observer && types[2] == style && types[3] == Int::class.javaPrimitiveType
+                        (types[1] == observer || types[1].name == "com.honeyspace.sdk.BackgroundManager") &&
+                            types[2] == style && types[3] == Int::class.javaPrimitiveType
                     }
             }
 

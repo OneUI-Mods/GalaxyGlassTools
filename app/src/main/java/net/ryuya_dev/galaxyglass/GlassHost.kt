@@ -217,28 +217,32 @@ internal class GlassHost(
         }
     }
 
+    @RequiresApi(33)
+    internal fun onScreenEvent(action: String?) {
+        if (retired) return
+        screenEventGeneration++
+        setScreenInteractive(action != Intent.ACTION_SCREEN_OFF)
+        unlocked = when (action) {
+            Intent.ACTION_SCREEN_OFF -> false
+            Intent.ACTION_USER_PRESENT -> true
+            else -> keyguard?.isKeyguardLocked == false
+        }
+        if (!unlocked) {
+            shadeLight.clear()
+            panelBackdrop?.clear()
+        }
+        refreshQuickSurfaces()
+        cards?.refresh()
+        popups?.refresh()
+        volume?.refresh()
+        systemSurfaces?.refresh()
+        notificationShade?.refresh()
+    }
+
     private fun trackKeyguard() {
         val screen = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                screenEventGeneration++
-                setScreenInteractive(intent.action != Intent.ACTION_SCREEN_OFF)
-                unlocked = when (intent.action) {
-                    Intent.ACTION_SCREEN_OFF -> false
-                    Intent.ACTION_USER_PRESENT -> true
-                    else -> keyguard?.isKeyguardLocked == false
-                }
-                if (!unlocked) {
-                    shadeLight.clear()
-                    if (Build.VERSION.SDK_INT >= 33) panelBackdrop?.clear()
-                }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    legacyQuick?.refresh()
-                    cards?.refresh()
-                    popups?.refresh()
-                    volume?.refresh()
-                    systemSurfaces?.refresh()
-                }
-                notificationShade?.refresh()
+                if (Build.VERSION.SDK_INT >= 33) onScreenEvent(intent.action)
             }
         }
         app.registerReceiver(screen, IntentFilter().apply {

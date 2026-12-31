@@ -36,6 +36,8 @@ import android.widget.RelativeLayout
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
@@ -46,6 +48,13 @@ import kotlin.math.roundToInt
 /** 親のパディングに重なる分は負の余白にして、右端・下端での縮小を防ぐ。 */
 internal fun dockTrailingMargin(hostSize: Int, trailingPadding: Int, outputEnd: Int): Int =
     hostSize - trailingPadding - outputEnd
+
+/** ミラーの親には描画用の面が必要なため、旧版のコンテナ面では代用しない。 */
+internal fun resolveRenderingSurfaceControl(type: Class<*>): Method? = runCatching {
+    type.getMethod("getRenderingSurfaceControl").takeIf {
+        it.returnType == SurfaceControl::class.java && !Modifier.isStatic(it.modifiers)
+    }
+}.getOrNull()
 
 /** 初回描画に成功するまでの連続失敗と、ホーム表示中の再試行を管理する。 */
 internal class GlassDockStreamRetryState {
@@ -96,13 +105,14 @@ internal class GlassDockStreamRetryState {
 
 /** ホームの表示中、壁紙のミラーだけをドック用の描画面に合成する。 */
 @RequiresApi(33)
-internal class GlassDockStream(
+internal class GlassDockStream private constructor(
     host: RelativeLayout,
     private val main: Handler,
     private val worker: Executor,
     private val material: GlassMaterial,
     private val changed: () -> Unit,
-    private val contentAlpha: () -> Float = { 1f },
+    private val contentAlpha: () -> Float,
+    private val renderingSurface: Method,
 ) {
     private data class SourceArea(val crop: Rect, val screen: Rect, val refreshRate: Float)
     private data class Update(val bounds: Rect, val radius: Float, val strength: Int, val dark: Boolean)
@@ -711,7 +721,7 @@ internal class GlassDockStream(
             detachMirror()
             check(layer.isValid) { "Visible wallpaper not available" }
             mirror = layer
-            val parent = SurfaceView::class.java.getMethod("getRenderingSurfaceControl").invoke(target) as? SurfaceControl
+            val parent = renderingSurface.invoke(target) as? SurfaceControl
             check(parent != null && parent.isValid) { "Wallpaper target not available" }
             val crop = source.crop
             val scaleX = width.toFloat() / crop.width()
@@ -835,11 +845,16 @@ internal class GlassDockStream(
         }
     }
 
-    private companion object {
-        const val MOTION_MS = 160L
-        const val TRANSITION_MS = 400L
-        const val WINDOW_RELEASE_DELAY_MS = 350L
-        const val OUTPUT_DETACH_TIMEOUT_MS = 250L
-        const val SOURCE_TIMEOUT_MS = 4_000L
+    companion object {
+        private const val MOTION_MS = 160L
+        private const val TRANSITION_MS = 400L
+        private const val WINDOW_RELEASE_DELAY_MS = 350L
+        private const val OUTPUT_DETACH_TIMEOUT_MS = 250L
+        private const val SOURCE_TIMEOUT_MS = 4_000L
+        private val renderingControl = resolveRenderingSurfaceControl(SurfaceView::class.java)
+
+        fun create(host: RelativeLayout, main: Handler, worker: Executor, material: GlassMaterial,
+            changed: () -> Unit, contentAlpha: () -> Float): GlassDockStream? =
+            renderingControl?.let { GlassDockStream(host, main, worker, material, changed, contentAlpha, it) }
     }
 }

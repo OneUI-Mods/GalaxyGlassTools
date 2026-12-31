@@ -14,7 +14,7 @@
     <string name="glass_preview">Предпросмотр эффекта стекла</string>
     <string name="glass_requirements_home_only">На Android 15 включите модуль для One UI Home в менеджере Xposed и перезапустите лаунчер. Эффект стекла появится на док-панели и в контекстном меню при долгом нажатии.</string>
     <string name="glass_requirements">В менеджере Xposed добавьте SystemUI, One UI Home и Samsung Capture в область действия модуля. Чтобы применить эффект стекла, перезапустите эти процессы.</string>
-    <string name="glass_preview_only">На этом устройстве доступен только предпросмотр. Для применения эффекта нужен SM-S948Q с One UI 9 (сборка BZI9).</string>
+    <string name="glass_preview_only">На этом устройстве доступен только предпросмотр.</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">Требуется перезапуск</string>
     <string name="glass_state_pending">Ожидание первой отрисовки</string>

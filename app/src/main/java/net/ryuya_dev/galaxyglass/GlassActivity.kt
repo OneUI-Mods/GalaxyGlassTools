@@ -26,6 +26,16 @@ import com.google.android.material.tabs.TabLayout
 import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeResult
 import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeState
 
+/** SystemUI は通知とクイック設定の修正を読み込んだ世代から有効にする。 */
+internal fun hostVersionMatches(key: String, version: Int): Boolean {
+    val minimum = when {
+        key.startsWith(GlassTargets.SYSTEM_UI + ".") -> 106
+        key.startsWith(GlassTargets.CAPTURE + ".") -> 24
+        else -> BuildConfig.VERSION_CODE
+    }
+    return version in minimum..BuildConfig.VERSION_CODE
+}
+
 class GlassActivity : AppCompatActivity() {
     private enum class Page(@StringRes val title: Int, @IdRes val view: Int) {
         APPEARANCE(R.string.glass_settings_tab_appearance, R.id.glass_appearance_page),
@@ -527,11 +537,5 @@ class GlassActivity : AppCompatActivity() {
     private companion object {
         const val STATE_PAGE = "settings_page"
         const val ACKNOWLEDGED_RISKY_PACKAGES = "acknowledged_risky_scope_packages"
-
-        // SystemUI とキャプチャのフックおよび診断は 0.4.3 以降で共通。
-        fun hostVersionMatches(key: String, version: Int): Boolean {
-            val unchanged = key.startsWith("${GlassTargets.SYSTEM_UI}.") || key.startsWith("${GlassTargets.CAPTURE}.")
-            return version == BuildConfig.VERSION_CODE || (unchanged && version in 24..BuildConfig.VERSION_CODE)
-        }
     }
 }

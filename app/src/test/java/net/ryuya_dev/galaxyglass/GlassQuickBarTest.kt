@@ -1,11 +1,30 @@
 package net.ryuya_dev.galaxyglass
 
+import net.ryuya_dev.galaxyglass.GlassQuickTiles.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlassQuickBarTest {
+    @Test
+    fun onlyCorePlatesCanSelectComposeInsteadOfLegacy() {
+        val core = setOf(Surface.CARD, Surface.GRID, Surface.SLIDER)
+        assertEquals(core, Surface.entries.filter { it.coreQuick }.toSet())
+        assertFalse(listOf(Surface.VOLUME_OPTIONS, Surface.VOLUME_POPUP, Surface.EDITOR).any { it.coreQuick })
+    }
+
+    @Test
+    fun mediaAndDeviceBarsObserveLegacyOwnershipIndependently() {
+        for (layout in listOf("qs_panel_multi_sim_preffered_slot", "qs_quick_control_bar",
+            "qspanel_media_devices_bar_layout", "sec_media_view")) {
+            assertTrue(layout, isQuickBarLayout(layout))
+        }
+        assertFalse(isQuickBarLayout("oneui_90_sec_media_view"))
+        assertFalse(isQuickBarLayout("qs_panel_multi_sim_preffered_slot_popup_menu"))
+        assertFalse(isQuickBarLayout("media_output_dialog"))
+    }
+
     private fun catalog(buttonGroupId: Int) = GlassSystemCatalog.resolve { name, type, packageName ->
         assertEquals("com.android.systemui", packageName)
         when {

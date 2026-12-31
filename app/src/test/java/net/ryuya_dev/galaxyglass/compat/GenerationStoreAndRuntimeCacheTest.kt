@@ -63,7 +63,7 @@ class GenerationStoreAndRuntimeCacheTest {
             DexRuntimeCache.clearForTest()
             DexRuntimeCache.mainThreadCheck = { true }
             DexRuntimeCache.workerOverride = Executor { queued += it }
-            assertNull(DexRuntimeCache.queryOrWarmup("apk", "glass-quick-tiles-v1") {
+            assertNull(DexRuntimeCache.queryOrWarmup("apk", DexKitConfig.QUICK_TILES_RULE) {
                 error("メインスレッドでの探索")
             })
             assertEquals(1, queued.size)
@@ -139,7 +139,7 @@ class GenerationStoreAndRuntimeCacheTest {
             DexRuntimeCache.mainThreadCheck = { true }
             DexRuntimeCache.workerOverride = Executor { queued += it }
 
-            val first = DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", "glass-quick-tiles-v1", null) {
+            val first = DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", DexKitConfig.QUICK_TILES_RULE, null) {
                 scanCount.incrementAndGet()
                 mapOf("simBar" to "ResolvedSimBar")
             }
@@ -149,7 +149,7 @@ class GenerationStoreAndRuntimeCacheTest {
 
             // 二重呼び出しでも重複ジョブを積まない。
             assertNull(
-                DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", "glass-quick-tiles-v1", null) {
+                DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", DexKitConfig.QUICK_TILES_RULE, null) {
                     error("duplicate scan")
                 },
             )
@@ -159,7 +159,7 @@ class GenerationStoreAndRuntimeCacheTest {
             assertEquals(1, scanCount.get())
 
             // 完了後はインメモリキャッシュから即座に返却される。
-            val hit = DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", "glass-quick-tiles-v1", null) {
+            val hit = DexRuntimeCache.runOffMainOrSync("/system/SystemUI.apk", DexKitConfig.QUICK_TILES_RULE, null) {
                 error("should hit in-memory cache")
             }
             assertEquals("ResolvedSimBar", hit?.get("simBar"))

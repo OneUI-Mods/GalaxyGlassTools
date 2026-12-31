@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxyglass
 
 import java.util.concurrent.Executor
+import net.ryuya_dev.galaxyglass.compat.DexKitConfig
 import net.ryuya_dev.galaxyglass.compat.DexRuntimeCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,7 +69,7 @@ class GlassRuntimeRegressionTest {
             val ready = {
                 main.add {
                     registration.apply(host, options) {
-                        val found = DexRuntimeCache.runOffMainOrSync("apk", "glass-quick-tiles-v1", null) {
+                        val found = DexRuntimeCache.runOffMainOrSync("apk", DexKitConfig.QUICK_TILES_RULE, null) {
                             error("完了通知後の再解析")
                         }
                         installed += checkNotNull(found).values.filterNotNull()
@@ -77,7 +78,7 @@ class GlassRuntimeRegressionTest {
                 Unit
             }
             repeat(2) {
-                assertNull(DexRuntimeCache.runOffMainOrSync("apk", "glass-quick-tiles-v1", null, ready) { targets })
+                assertNull(DexRuntimeCache.runOffMainOrSync("apk", DexKitConfig.QUICK_TILES_RULE, null, ready) { targets })
             }
             assertTrue(main.isEmpty())
             worker.single().run()

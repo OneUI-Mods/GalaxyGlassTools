@@ -60,16 +60,44 @@ class GlassTargetsAndDexConfigTest {
     }
 
     @Test
-    fun reviewedSystemUiStillAcceptsBothStockLocationsFromAndroid15() {
-        for (root in listOf("/system_ext", "/system")) {
+    fun reviewedSystemUiAcceptsOnlySingleStockLocationsFromAndroid15() {
+        for (root in listOf("/system_ext", "/system", "/system/system_ext")) {
             val paths = listOf("$root/priv-app/SystemUI/SystemUI.apk")
             assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, paths, 34))
             assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, paths, 35))
             assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 36L, paths, 36))
             assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 37L, paths, 37))
             assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, -1L, paths, 35))
+            assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, paths + "/data/app/split.apk", 35))
         }
         assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, listOf("/data/app/base.apk"), 35))
+    }
+
+    @Test
+    fun staleSystemUiRequiresReloadButCaptureKeepsItsCompatibilityRange() {
+        for (key in listOf("com.android.systemui.glass_quick", GlassSurfaceStage.SYSTEM_STATUS_PREFIX + "test")) {
+            assertFalse(hostVersionMatches(key, 105))
+            assertTrue(hostVersionMatches(key, 106))
+            assertFalse(hostVersionMatches(key, BuildConfig.VERSION_CODE + 1))
+        }
+        val capture = GlassTargets.CAPTURE + "." + GlassTargets.CAPTURE_SETTING
+        assertFalse(hostVersionMatches(capture, 23))
+        assertTrue(hostVersionMatches(capture, 24))
+        assertTrue(hostVersionMatches(capture, 105))
+        assertFalse(hostVersionMatches(GlassTargets.LAUNCHER + ".glass_home", BuildConfig.VERSION_CODE - 1))
+        assertTrue(hostVersionMatches(GlassTargets.LAUNCHER + ".glass_home", BuildConfig.VERSION_CODE))
+    }
+
+    @Test
+    fun initialStartupAndReloadShareTheSameDiscoveryPolicy() {
+        for (mode in HostStartMode.entries) {
+            assertEquals(HostWait.IMMEDIATE, hostWait(mode, capture = true, homeEdge = false))
+            assertEquals(HostWait.IMMEDIATE, hostWait(mode, capture = false, homeEdge = true))
+        }
+        fun waitFor(mode: HostStartMode) = hostWait(mode, capture = false, homeEdge = false)
+        assertEquals(HostWait.IMMEDIATE, waitFor(HostStartMode.DOCK_ONLY))
+        assertEquals(HostWait.PREPARED, waitFor(HostStartMode.REVIEWED_PREPARED))
+        assertEquals(HostWait.DISCOVERED, waitFor(HostStartMode.DISCOVERED_OR_DOCK))
     }
 
     private class Observer
@@ -90,6 +118,13 @@ class GlassTargetsAndDexConfigTest {
         fun first(model: String, observer: Observer, style: Style, count: Int) = Unit
         fun second(model: Any, observer: Observer, style: Style, count: Int) = Unit
     }
+    private class LegacyFolder {
+        fun renamed(model: Any, manager: com.honeyspace.sdk.BackgroundManager, style: Style, count: Int) = Unit
+    }
+    private class MixedFolder {
+        fun current(model: Any, observer: Observer, style: Style, count: Int) = Unit
+        fun legacy(model: Any, manager: com.honeyspace.sdk.BackgroundManager, style: Style, count: Int) = Unit
+    }
 
     @Test
     fun largeFolderSetupRequiresOneMatchingInstanceMethod() {
@@ -97,6 +132,11 @@ class GlassTargetsAndDexConfigTest {
             GlassLauncherControls.findLargeFolderSetupMethod(folder, Observer::class.java, Style::class.java)
 
         assertEquals("renamed", find(Folder::class.java)?.name)
+        assertEquals("renamed", find(LegacyFolder::class.java)?.name)
+        assertEquals("renamed", GlassLauncherControls.findLargeFolderSetupMethod(
+            LegacyFolder::class.java, null, Style::class.java,
+        )?.name)
+        assertNull(find(MixedFolder::class.java))
         assertNull(find(MissingSetup::class.java))
         assertNull(find(AmbiguousFolder::class.java))
     }

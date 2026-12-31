@@ -1,5 +1,6 @@
 package net.ryuya_dev.galaxyglass
 
+import android.view.SurfaceControl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +9,27 @@ import org.junit.Test
 
 class GlassDockStreamRetryTest {
     private val state = GlassDockStreamRetryState()
+
+    class ContainerOnly {
+        fun getSurfaceControl(): SurfaceControl? = null
+    }
+
+    class InvalidControl {
+        fun getRenderingSurfaceControl(): Any? = null
+    }
+
+    class RenderingControl {
+        fun getRenderingSurfaceControl(): SurfaceControl? = null
+    }
+
+    @Test
+    fun missingRenderingParentSelectsWallpaperBeforeAnySessionOrRetry() {
+        for (type in listOf(Any::class.java, ContainerOnly::class.java, InvalidControl::class.java)) {
+            assertNull(resolveRenderingSurfaceControl(type))
+        }
+        assertEquals(RenderingControl::class.java.getMethod("getRenderingSurfaceControl"),
+            resolveRenderingSurfaceControl(RenderingControl::class.java))
+    }
 
     @Test
     fun automaticRetriesKeepStreamSupportedUntilTheFifthFailure() {

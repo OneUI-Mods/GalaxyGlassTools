@@ -130,6 +130,7 @@ object DexSymbols {
                 paths == listOf("/system/priv-app/TouchWizHome_2017/TouchWizHome_2017.apk")
             GlassTargets.SYSTEM_UI -> GlassTargets.supportsSystemGlass(sdk) &&
                 (paths == listOf("/system_ext/priv-app/SystemUI/SystemUI.apk") ||
+                    paths == listOf("/system/system_ext/priv-app/SystemUI/SystemUI.apk") ||
                     paths == listOf("/system/priv-app/SystemUI/SystemUI.apk"))
             else -> false
         }

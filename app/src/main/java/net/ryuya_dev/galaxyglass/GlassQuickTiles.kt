@@ -30,7 +30,7 @@ internal class GlassQuickTiles(
     private val onSurface: (String, GlassSurfaceStage) -> Unit,
     previousDraws: Any? = null,
 ) {
-    private enum class Surface(val profile: GlassMaterial.Profile) {
+    internal enum class Surface(val profile: GlassMaterial.Profile) {
         CARD(GlassMaterial.Profile.QUICK_CONTROL),
         GRID(GlassMaterial.Profile.QUICK_GROUP),
         SLIDER(GlassMaterial.Profile.QUICK_SLIDER),
@@ -51,7 +51,9 @@ internal class GlassQuickTiles(
         DND_ACTIONS(GlassMaterial.Profile.QUICK_CONTROL),
         VOLUME_OPTIONS(GlassMaterial.Profile.SYSTEM_SURFACE),
         VOLUME_POPUP(GlassMaterial.Profile.SYSTEM_SURFACE),
-        EDITOR(GlassMaterial.Profile.SYSTEM_SURFACE),
+        EDITOR(GlassMaterial.Profile.SYSTEM_SURFACE);
+
+        val coreQuick: Boolean get() = this == CARD || this == GRID || this == SLIDER
     }
     private data class Clip(val surface: Surface, val nativeShape: Any)
     private data class Size(val packed: Long, val layoutDirection: Any, val density: Float)
@@ -87,7 +89,7 @@ internal class GlassQuickTiles(
     }
     private val invalidateDraw: Method?
     private val callbacks = GlassComposeCallbacks()
-    private val registered = mutableSetOf<Method>()
+    private val registered = mutableMapOf<Method, Surface>()
     private val hooks = mutableListOf<ModernHook.Handle>()
     private lateinit var installResolved: (Bindings, GlassAppearance) -> Unit
     private var headerInstalled = false
@@ -435,14 +437,13 @@ internal class GlassQuickTiles(
                 dex?.securityFooterClass?.let { Renderer(Surface.SECURITY_FOOTER, it, "invoke", PlateMode.ROW, 3) },
                 Renderer(Surface.MEDIA, media + "OneUI90MediaPlayerPageKt", dex?.oneUi90MediaMethodName ?: "OneUI90MediaPlayerPage-", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.MEDIA, media + "MediaPlayerPageKt", dex?.mediaMethodName ?: "MediaPlayerPage-", PlateMode.CLIPPED_FILL),
-                dex?.emptyMediaClass?.let { Renderer(Surface.EMPTY_MEDIA, it, "invoke", boxMode, 3) },
                 dex?.controlBarClass?.let { Renderer(Surface.CONTROL_BAR, it, "invoke", boxMode, 3) },
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingGroupKt", "PanelSettingGroup", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SETTINGS, settings + "PanelSettingViewTypeSelectorKt", "PanelSettingViewTypeSelector", PlateMode.CLIPPED_FILL),
                 Renderer(Surface.PANEL_SUBMENU, settings + "SubMenuContainerKt", "SubMenuContainer", PlateMode.SUBMENU),
                 Renderer(Surface.BRIGHTNESS_ACTIONS, details + "SecBrightnessDetailSceneKt", "BrightBarDetailCommandButtons", PlateMode.ROW),
                 Renderer(Surface.SOUNDCRAFT_ACTIONS, details + "soundcraft.SoundCraftMainKt", "DetailCommandButtons", PlateMode.ROW, row = 2),
-                dex?.dndActionsClass?.let { Renderer(Surface.DND_ACTIONS, it, "invoke", PlateMode.ROW, 3) },
+                dex?.dndActions?.let { Renderer(Surface.DND_ACTIONS, it.owner, it.method, PlateMode.ROW, it.parameters) },
                 Renderer(Surface.EDITOR, panel + "ContextMenuKt", "ContextMenu-", PlateMode.FILL, 9),
                 Renderer(Surface.VOLUME_OPTIONS,
                     "com.android.systemui.volume.panel.component.selector.ui.composable.VolumePanelRadioButtonsKt",
@@ -450,7 +451,7 @@ internal class GlassQuickTiles(
                 Renderer(Surface.VOLUME_POPUP,
                     "com.android.systemui.volume.panel.component.popup.ui.composable.VolumePanelPopup",
                     "PopupComposable", PlateMode.ROW, 4, row = 2),
-            )
+            ) + dex?.emptyMediaClasses.orEmpty().map { Renderer(Surface.EMPTY_MEDIA, it, "invoke", boxMode, 3) }
             for (renderer in renderers) runCatching {
                 if (options != null && !when (renderer.surface) {
                     Surface.VOLUME_OPTIONS, Surface.VOLUME_POPUP -> options.volume
@@ -490,7 +491,7 @@ internal class GlassQuickTiles(
                         if (previous == null) active.remove() else active.set(previous)
                     }
                 }
-                registered += method
+                registered[method] = renderer.surface
                 report(renderer.surface, GlassSurfaceStage.FOUND)
                 if (isPrivacyPanel != null) report(Surface.PRIVACY_PANEL, GlassSurfaceStage.FOUND)
                 HookEntry.log("GLASS_QUICK_PLATE_READY ${renderer.surface.name.lowercase()} ${method.name}")
@@ -507,8 +508,8 @@ internal class GlassQuickTiles(
                     .onFailure { HookEntry.log("GLASS_QUICK_HEADER_ACTIONS_UNAVAILABLE ${it.javaClass.simpleName}") }
             }
         }
-        // 対応する描画先がなければ初期化を中止し、汎用 Compose フックも解除する。
-        check(registered.isNotEmpty()) { "No Quick Panel Compose plates resolved" }
+        // 音量パネルなどだけが解決された場合は汎用フックを解除し、従来のバーに切り替える。
+        check(registered.values.any { it.coreQuick }) { "No core Quick Panel Compose plates resolved" }
     }
 
     private fun privacyPanelMatcher(detailBackground: Method): ((Any?) -> Boolean)? =

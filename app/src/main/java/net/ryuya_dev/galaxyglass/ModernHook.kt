@@ -12,6 +12,14 @@ import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicReference
 
+/** 一部の解除に失敗しても、残りのフックは登録の逆順に解除する。 */
+internal fun MutableList<ModernHook.Handle>.releaseHooks() {
+    for (handle in asReversed()) {
+        runCatching { handle.unhook() }.onFailure { ModernHook.log("GLASS_UNHOOK_FAILED ${it.javaClass.simpleName}") }
+    }
+    clear()
+}
+
 /** API 102 のフックチェーンを扱うプロジェクト共通のアダプター。 */
 object ModernHook {
     @Volatile private var module: XposedModule? = null

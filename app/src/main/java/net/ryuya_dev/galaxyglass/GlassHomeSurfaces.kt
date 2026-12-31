@@ -74,7 +74,7 @@ internal class GlassHomeSurfaces(
     fun reconnect(saved: Any?) = controls.reconnect(saved)
 
     fun close() {
-        for (retire in listOf<() -> Unit>(dock::close, { folderBackdrop?.close() }, { controls.close() })) {
+        for (retire in listOf<() -> Unit>(dock::close, { folderIcons?.close() }, { folderBackdrop?.close() }, controls::close)) {
             runCatching(retire).onFailure { HookEntry.log("GLASS_HOME_RETIRE ${it.javaClass.simpleName}") }
         }
     }

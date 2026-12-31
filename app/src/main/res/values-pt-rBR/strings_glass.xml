@@ -14,7 +14,7 @@
     <string name="glass_preview">Prévia do efeito de vidro</string>
     <string name="glass_requirements_home_only">No Android 15, ative o módulo para o One UI Home no gerenciador do Xposed e reinicie o One UI Home. O efeito de vidro será aplicado à barra de favoritos e ao menu que aparece ao tocar e segurar.</string>
     <string name="glass_requirements">No gerenciador do Xposed, ative o módulo para SystemUI, One UI Home e Samsung Capture. Em seguida, reinicie cada um desses processos para aplicar o efeito de vidro.</string>
-    <string name="glass_preview_only">Neste dispositivo, apenas a prévia está disponível. Para aplicar o efeito, é preciso ter um SM-S948Q com One UI 9 (compilação BZI9).</string>
+    <string name="glass_preview_only">Neste dispositivo, apenas a prévia está disponível.</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">É preciso reiniciar o componente</string>
     <string name="glass_state_pending">Aguardando a primeira renderização</string>

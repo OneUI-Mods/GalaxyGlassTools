@@ -14,7 +14,7 @@
     <string name="glass_preview">Vista previa del efecto de cristal</string>
     <string name="glass_requirements_home_only">En Android 15, activa el módulo para One UI Home en el gestor de Xposed y reinicia One UI Home. El efecto de cristal se aplicará a la barra de favoritos y al menú que aparece al mantener pulsado un icono.</string>
     <string name="glass_requirements">En el gestor de Xposed, activa el módulo para SystemUI, One UI Home y Samsung Capture. Después, reinicia cada proceso para aplicar el efecto de cristal.</string>
-    <string name="glass_preview_only">En este dispositivo solo está disponible la vista previa. Para aplicar el efecto se necesita un SM-S948Q con One UI 9 (compilación BZI9).</string>
+    <string name="glass_preview_only">En este dispositivo solo está disponible la vista previa.</string>
     <string name="glass_status_line">%1$s · %2$s</string>
     <string name="glass_state_reload">Es necesario reiniciar el componente</string>
     <string name="glass_state_pending">Esperando al primer renderizado</string>

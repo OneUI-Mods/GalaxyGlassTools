@@ -32,6 +32,14 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.lang.ref.WeakReference
 
+internal enum class HostWait { IMMEDIATE, PREPARED, DISCOVERED }
+
+internal fun hostWait(mode: HostStartMode, capture: Boolean, homeEdge: Boolean): HostWait = when {
+    capture || homeEdge || mode == HostStartMode.DOCK_ONLY -> HostWait.IMMEDIATE
+    mode == HostStartMode.REVIEWED_PREPARED -> HostWait.PREPARED
+    else -> HostWait.DISCOVERED
+}
+
 class HookEntry : XposedModule() {
     private lateinit var process: String
     private val main = Handler(Looper.getMainLooper())
@@ -102,8 +110,7 @@ class HookEntry : XposedModule() {
                     }
                     val loader = param.classLoader
                     fun install() = protectedStartup(app) installHost@{
-                        val dockOnly = startMode == HostStartMode.DOCK_ONLY ||
-                            (startMode == HostStartMode.DISCOVERED_OR_DOCK && !DexSymbols.provenTarget(loader))
+                        val dockOnly = requiresDockContract(startMode, loader)
                         if (capture) {
                             installCapture(app, loader, null)
                         } else {
@@ -122,14 +129,28 @@ class HookEntry : XposedModule() {
                         }
                         scheduleCaptureHealth(guard, SystemClock.uptimeMillis() + HEALTH_DELAY_MS)
                     }
-                    when {
-                        capture || homeEdge || startMode == HostStartMode.DOCK_ONLY -> install()
-                        startMode == HostStartMode.REVIEWED_PREPARED -> DexSymbols.whenPrepared(app, ::install)
-                        else -> DexSymbols.whenDiscovered(app, ::install)
-                    }
+                    whenHostReady(app, startMode, capture, homeEdge, ::install)
                 }
             }
             result
+        }
+    }
+
+    private fun requiresDockContract(mode: HostStartMode, loader: ClassLoader) =
+        mode == HostStartMode.DOCK_ONLY ||
+            (mode == HostStartMode.DISCOVERED_OR_DOCK && !DexSymbols.provenTarget(loader))
+
+    private fun whenHostReady(
+        app: Application,
+        mode: HostStartMode,
+        capture: Boolean,
+        homeEdge: Boolean,
+        install: () -> Unit,
+    ) {
+        when (hostWait(mode, capture, homeEdge)) {
+            HostWait.IMMEDIATE -> install()
+            HostWait.PREPARED -> DexSymbols.whenPrepared(app, install)
+            HostWait.DISCOVERED -> DexSymbols.whenDiscovered(app, install)
         }
     }
 
@@ -290,7 +311,8 @@ class HookEntry : XposedModule() {
             val captureTarget = app.packageName == CAPTURE && (param.processName == CAPTURE ||
                 param.processName.startsWith("$CAPTURE:"))
             check(captureTarget || isAppearanceHost(param.processName, app.packageName))
-            val homeDockAndMenu = app.packageName == LAUNCHER && !GlassTargets.supportsFullHomeGlass()
+            val startMode = GlassTargets.resolveHostStartMode(app.packageName)
+            val homeEdge = param.processName == "$LAUNCHER:cocktailsettings"
             onModuleLoaded(param)
             reconnectState = state
             check(MainThreadReload.run(main) {
@@ -305,41 +327,32 @@ class HookEntry : XposedModule() {
                     } else {
                         val appearanceState = state.getOrNull(2) as? Array<*>
                         // 旧版でドックと長押しメニューのみに制限していた端末も、更新後の条件で判定する。
-                        val dock = if (homeDockAndMenu) GlassDockContract.bind(loader) else null
+                        val dock = if (requiresDockContract(startMode, loader)) {
+                            check(app.packageName == LAUNCHER)
+                            GlassDockContract.bind(loader)
+                        } else null
                         installAppearanceHost(app, app.classLoader, appearanceState, ready = {
                             reportHotUpdate()
                             reconnectState = null
                         }, dockContract = dock)
                     }
                     if (deadline > 0) scheduleCaptureHealth(guard, deadline)
-                    pendingOldHooks.unhookAll()
                     if (captureTarget) {
                         reportHotUpdate()
                         reconnectState = null
                     }
                 }
-                if (captureTarget || process == "$LAUNCHER:cocktailsettings" || homeDockAndMenu) {
-                    protectedStartup(app, install)
-                } else {
-                    // 探索済みなら同期的に呼ばれるため、登録前に旧フックの解除をコールバックへ委ねる。
-                    deferredOldHooks = true
-                    try {
-                        DexSymbols.whenDiscovered(app) {
-                            if (reconnectState !== state) {
-                                pendingOldHooks.unhookAll()
-                                return@whenDiscovered
-                            }
-                            try {
-                                protectedStartup(app, install)
-                            } finally {
-                                // 登録失敗時も旧フックは解除し、次回の更新に必要な再接続状態だけ残す。
-                                pendingOldHooks.unhookAll()
-                            }
-                        }
-                    } catch (error: Throwable) {
-                        deferredOldHooks = false
-                        throw error
+                // 準備済みなら同期的に呼ばれるため、登録前に旧フックの解除をコールバックへ委ねる。
+                deferredOldHooks = true
+                try {
+                    whenHostReady(app, startMode, captureTarget, homeEdge) {
+                        // 退避済みの世代から次の世代のフックを解除しない。
+                        if (reconnectState !== state) return@whenHostReady
+                        pendingOldHooks.unhookAfter { protectedStartup(app, install) }
                     }
+                } catch (error: Throwable) {
+                    deferredOldHooks = false
+                    throw error
                 }
                 true
             }) { "Glass host main thread was unavailable" }

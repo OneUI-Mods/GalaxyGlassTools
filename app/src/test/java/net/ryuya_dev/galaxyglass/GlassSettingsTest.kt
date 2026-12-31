@@ -4,9 +4,23 @@ import android.content.SharedPreferences
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.lang.reflect.Proxy
 
 class GlassSettingsTest {
+    @Test
+    fun previewOnlyNoticeIsDeviceIndependentInEveryLocale() {
+        val locales = listOf("", "-ja", "-ko", "-zh-rCN", "-zh-rTW", "-ru", "-pt-rBR", "-in", "-tr", "-es")
+        for (suffix in locales) {
+            val file = File("src/main/res/values$suffix/strings_glass.xml")
+            val xml = file.readText()
+            val text = Regex("""<string name="glass_preview_only">([^<]+)</string>""")
+                .findAll(xml).single().groupValues[1]
+            assertTrue(file.path, text.isNotBlank())
+            assertFalse(file.path, Regex("SM-|BZI9|One UI [0-9]").containsMatchIn(text))
+        }
+    }
+
     private fun preferences(vararg entries: Pair<String, Boolean>): SharedPreferences {
         val values = mapOf(*entries)
         return Proxy.newProxyInstance(
