@@ -8,8 +8,7 @@ Galaxy Glass Tools adalah modul Vector/libxposed yang menambahkan efek kaca ke S
 
 Berjalan pada perangkat Galaxy `arm64-v8a` dengan Android 15 (API 35) atau lebih baru (`targetSdk 37`). Modul memeriksa kelas, metode, dan bidang tiap aplikasi target secara dinamis saat runtime dan menerapkan efek hanya bila syaratnya terpenuhi.
 
-- **Android 15 ke atas** — Efek kaca tersedia untuk dock One UI Home dan menu tekan lama.
-- **Android 16 ke atas** — Efek kaca diperluas ke folder dan menu One UI Home, pengaturan panel Edge, SystemUI, dan Samsung Capture, serta mendukung penambahan massal aplikasi sistem lainnya ke cakupan.
+Mulai **Android 15 (One UI 7)**, Anda dapat menerapkan efek kaca pada dock, folder, dan berbagai menu One UI Home, termasuk menu yang muncul saat ikon ditekan lama. Efek ini juga tersedia di pengaturan panel Edge, SystemUI, dan Samsung Capture. Anda dapat menambahkan aplikasi sistem lainnya ke cakupan modul sekaligus.
 
 Dock memverifikasi tanda tangan metodenya sendiri sehingga tetap dapat bekerja meski efek Beranda lain tidak tersedia. Saat animasi membuka, menutup, atau beralih aplikasi, latar kaca dock mengikuti pembesaran dan pergeseran wallpaper dengan mulus.
 

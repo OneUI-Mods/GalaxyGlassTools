@@ -3,9 +3,9 @@ package net.ryuya_dev.galaxyglass
 import android.os.Build
 
 /**
- * 対象ホストパッケージおよびプラットフォーム条件の定義。
- * 設定画面からも参照されるため libxposed API には依存せず、メーカー名縛りも行わない。
- * 実際の動作可否は対象パッケージ・クラス・メソッド契約の一致によって検証する。
+ * Android 15（One UI 7）以降で、メーカー名に依存せずに各機能の検査を有効にする。
+ * 実際の適用可否は、対象パッケージのクラス・メソッド・フィールドを照合して判定する。
+ * 設定画面からも参照するため、libxposed API には依存しない。
  */
 internal object GlassTargets {
     const val LAUNCHER = "com.sec.android.app.launcher"
@@ -14,17 +14,17 @@ internal object GlassTargets {
     const val CAPTURE_SETTING = "glass_capture_controls"
     val HOSTS = setOf(LAUNCHER, SYSTEM_UI, CAPTURE)
 
-    /** ホーム向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
+    /** One UI ホームのドックと長押しメニューを検査できるか判定する。 */
     fun canCheckHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
-    /** SystemUI 向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
-    fun canCheckSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
+    /** SystemUI のガラス効果に必要な条件を検査できるか判定する。 */
+    fun canCheckSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
-    /** ビルド番号・メーカー名縛りを廃止し、対象 SDK と DexKit／クラス契約検証で判定する。 */
+    /** SystemUI の起動判定には、検査対象と同じ SDK 条件を使う。 */
     fun supportsSystemGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = canCheckSystemGlass(sdk)
 
-    /** ドックと長押しメニュー以外のホーム機能と Edge 設定は One UI 8（Android 16）以降で検査する。 */
-    fun supportsFullHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
+    /** フォルダや各種メニューを含むホーム全体と Edge パネル設定を検査できるか判定する。 */
+    fun supportsFullHomeGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
     enum class HostStartMode { DOCK_ONLY, REVIEWED_PREPARED, DISCOVERED_OR_DOCK }
 
@@ -35,9 +35,9 @@ internal object GlassTargets {
             else -> HostStartMode.DISCOVERED_OR_DOCK
         }
 
-    /** 一般アプリ向けグラス契約の検査対象 SDK かを判定する。 */
-    fun canCheckApplicationGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
+    /** ほかのアプリの検査とシステムアプリの一括スコープ追加を有効にするか判定する。 */
+    fun canCheckApplicationGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 
-    /** キャプチャ画面向けグラス契約の検査対象 SDK かを判定する（メーカー名縛りなし）。 */
-    fun supportsCaptureGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 36
+    /** Samsung Capture のガラス効果に必要な条件を検査できるか判定する。 */
+    fun supportsCaptureGlass(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 35
 }

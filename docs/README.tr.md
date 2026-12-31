@@ -8,8 +8,7 @@ Galaxy Glass Tools, Samsung Galaxy cihazlarda SystemUI, One UI Home, Samsung Cap
 
 Android 15 (API 35) ve üzeri `arm64-v8a` Galaxy cihazlarda çalışır (`targetSdk 37`). Çalışma zamanında her hedef uygulamanın sınıflarını, yöntemlerini ve alanlarını dinamik olarak doğrular; yalnızca uyumluluk koşulları sağlanan efektleri uygular.
 
-- **Android 15 ve üzeri** — One UI Home alt çubuğu (dock) ve uzun basma menüsü için cam efektleri desteklenir.
-- **Android 16 ve üzeri** — One UI Home klasörleri ve menüleri, Edge panel ayarları, SystemUI ve Samsung Capture da desteklenir; diğer sistem uygulamaları toplu olarak kapsama eklenebilir.
+**Android 15 (One UI 7) ve sonraki sürümlerde** One UI Home alt çubuğuna (dock), klasörlerine ve uzun basma menüsü dâhil diğer menülerine cam efekti uygulayabilirsiniz. Cam efekti Edge paneli ayarlarında, SystemUI ve Samsung Capture'da da kullanılabilir. Diğer sistem uygulamalarını toplu olarak kapsama ekleyebilirsiniz.
 
 Alt çubuk kendi yöntem imzalarını ayrı doğruladığından diğer ana ekran efektleri kullanılamadığında bile çalışabilir. Uygulama açma, kapatma ve geçiş animasyonları sırasında alt çubuğun cam arka planı duvar kağıdının yakınlaşma ve kayma hareketlerini akıcı biçimde takip eder.
 

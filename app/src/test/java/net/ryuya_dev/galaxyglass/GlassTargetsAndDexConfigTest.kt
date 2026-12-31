@@ -14,37 +14,33 @@ class GlassTargetsAndDexConfigTest {
     @Test
     fun targetsRelyOnSdkAndContractsWithoutManufacturerLock() {
         assertFalse(GlassTargets.canCheckHomeGlass(34))
-        assertTrue(GlassTargets.canCheckHomeGlass(35))
-        assertTrue(GlassTargets.canCheckHomeGlass(36))
-        assertTrue(GlassTargets.canCheckHomeGlass(37))
+        assertFalse(GlassTargets.supportsFullHomeGlass(34))
+        assertFalse(GlassTargets.canCheckSystemGlass(34))
+        assertFalse(GlassTargets.supportsSystemGlass(34))
+        assertFalse(GlassTargets.canCheckApplicationGlass(34))
+        assertFalse(GlassTargets.supportsCaptureGlass(34))
 
-        assertFalse(GlassTargets.supportsFullHomeGlass(35))
-        assertTrue(GlassTargets.supportsFullHomeGlass(36))
-        assertTrue(GlassTargets.supportsFullHomeGlass(37))
-
-        assertFalse(GlassTargets.canCheckSystemGlass(35))
-        assertFalse(GlassTargets.supportsSystemGlass(35))
-        for (sdk in 36..38) {
-            assertTrue(GlassTargets.canCheckSystemGlass(sdk))
-            assertTrue(GlassTargets.supportsSystemGlass(sdk))
+        for (sdk in 35..38) {
+            assertTrue("SDK $sdk", GlassTargets.canCheckHomeGlass(sdk))
+            assertTrue("SDK $sdk", GlassTargets.supportsFullHomeGlass(sdk))
+            assertTrue("SDK $sdk", GlassTargets.canCheckSystemGlass(sdk))
+            assertTrue("SDK $sdk", GlassTargets.supportsSystemGlass(sdk))
+            assertTrue("SDK $sdk", GlassTargets.canCheckApplicationGlass(sdk))
+            assertTrue("SDK $sdk", GlassTargets.supportsCaptureGlass(sdk))
         }
-
-        assertFalse(GlassTargets.supportsCaptureGlass(35))
-        assertTrue(GlassTargets.supportsCaptureGlass(36))
-        assertTrue(GlassTargets.supportsCaptureGlass(37))
     }
 
     @Test
-    fun hostStartModeEnablesFullHomeFromAndroid16() {
+    fun hostStartModeEnablesFullHomeFromAndroid15() {
         fun home(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.LAUNCHER, sdk)
         fun systemUi(sdk: Int) = GlassTargets.resolveHostStartMode(GlassTargets.SYSTEM_UI, sdk)
 
-        assertEquals(HostStartMode.DOCK_ONLY, home(35))
-        assertEquals(HostStartMode.REVIEWED_PREPARED, home(36))
-        assertEquals(HostStartMode.REVIEWED_PREPARED, home(37))
-        assertEquals(HostStartMode.DISCOVERED_OR_DOCK, systemUi(35))
-        assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(36))
-        assertEquals(HostStartMode.REVIEWED_PREPARED, systemUi(37))
+        assertEquals(HostStartMode.DOCK_ONLY, home(34))
+        assertEquals(HostStartMode.DISCOVERED_OR_DOCK, systemUi(34))
+        for (sdk in 35..38) {
+            assertEquals("SDK $sdk", HostStartMode.REVIEWED_PREPARED, home(sdk))
+            assertEquals("SDK $sdk", HostStartMode.REVIEWED_PREPARED, systemUi(sdk))
+        }
     }
 
     @Test
@@ -53,6 +49,7 @@ class GlassTargetsAndDexConfigTest {
         fun reviewed(sdk: Int, version: Long = 1800705053L, paths: List<String> = listOf(apk)) =
             DexSymbols.isReviewedStockApk(GlassTargets.LAUNCHER, version, paths, sdk)
 
+        assertFalse(reviewed(35))
         assertFalse(reviewed(36))
         assertTrue(reviewed(37))
         assertTrue(reviewed(38))
@@ -63,13 +60,16 @@ class GlassTargetsAndDexConfigTest {
     }
 
     @Test
-    fun reviewedSystemUiStillAcceptsBothStockLocationsOnAndroid16() {
+    fun reviewedSystemUiStillAcceptsBothStockLocationsFromAndroid15() {
         for (root in listOf("/system_ext", "/system")) {
             val paths = listOf("$root/priv-app/SystemUI/SystemUI.apk")
-            assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 36L, paths, 35))
+            assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, paths, 34))
+            assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, paths, 35))
             assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 36L, paths, 36))
             assertTrue(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 37L, paths, 37))
+            assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, -1L, paths, 35))
         }
+        assertFalse(DexSymbols.isReviewedStockApk(GlassTargets.SYSTEM_UI, 35L, listOf("/data/app/base.apk"), 35))
     }
 
     private class Observer

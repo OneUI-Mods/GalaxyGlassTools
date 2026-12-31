@@ -384,7 +384,7 @@ internal object DexKitConfig {
         mapOf(
             "com.samsung.android.soundassistant" to setOf(850000002L, 900000011L),
             "com.sec.android.app.launcher" to setOf(1750305027L, 1800705053L),
-            "com.android.systemui" to setOf(36L, 37L),
+            "com.android.systemui" to setOf(35L, 36L, 37L),
         )
     const val MIN_SUPPORTED_SDK = 35
     val PROFILE_PACKAGES = mapOf(
