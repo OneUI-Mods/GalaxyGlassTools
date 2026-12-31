@@ -8,7 +8,7 @@ Galaxy Glass Tools 是一款基于 Vector / libxposed 的模块，用于为三�
 
 支持运行 Android 15（API 35）及以上、采用 `arm64-v8a` 架构的 Galaxy 设备（`targetSdk 37`）。模块会在运行时动态匹配目标应用的类、方法与字段，仅在条件满足时启用对应的玻璃效果。
 
-从 **Android 15（One UI 7）** 起，One UI 主屏幕的底栏（Dock）、文件夹和各类菜单（包括长按菜单），以及侧屏幕面板设置、SystemUI 和 Samsung Capture 均支持玻璃效果。你还可以将其他系统应用批量加入作用域。
+从 **Android 15（One UI 7，Beta）** 起，One UI 主屏幕的底栏（Dock）、文件夹和各类菜单（包括长按菜单），以及侧屏幕面板设置、SystemUI 和 Samsung Capture 均支持玻璃效果。你还可以将其他系统应用批量加入作用域（One UI 7 为 Beta 支持）。
 
 底栏会独立校验所需方法签名，因此即使主屏幕的其他效果暂不可用，底栏玻璃仍可能正常工作。在打开、关闭或切换应用的动画过程中，底栏玻璃背景也会平滑跟随壁纸的缩放与位移变化。
 

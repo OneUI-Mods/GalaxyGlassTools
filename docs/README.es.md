@@ -8,7 +8,7 @@ Galaxy Glass Tools es un módulo para Vector / libxposed que aplica efectos de c
 
 Funciona en dispositivos Galaxy `arm64-v8a` con Android 15 (API 35) o posterior (`targetSdk 37`). Comprueba dinámicamente las clases, métodos y campos de cada aplicación objetivo en tiempo de ejecución y aplica cada efecto solo cuando se cumplen sus requisitos.
 
-A partir de **Android 15 (One UI 7)**, puedes aplicar efectos de cristal al dock, las carpetas y los menús de One UI Home (incluido el de pulsación prolongada), así como a los ajustes del panel Edge, SystemUI y Samsung Capture. También puedes añadir otras apps del sistema al ámbito del módulo en bloque.
+A partir de **Android 15 (One UI 7, Beta)**, puedes aplicar efectos de cristal al dock, las carpetas y los menús de One UI Home (incluido el de pulsación prolongada), así como a los ajustes del panel Edge, SystemUI y Samsung Capture. También puedes añadir otras apps del sistema al ámbito del módulo en bloque (el soporte para One UI 7 está en fase Beta).
 
 El dock verifica sus propias firmas de métodos, por lo que puede funcionar incluso cuando otros efectos de Inicio no están disponibles. Durante las animaciones de abrir, cerrar o cambiar de aplicación, el fondo de cristal del dock sigue con suavidad el zoom y el desplazamiento del fondo de pantalla.
 
