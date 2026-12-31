@@ -58,3 +58,9 @@ El módulo usa DexKit para localizar dinámicamente objetivos como los mosaicos 
 Consulta la [Guía de desarrollo](development.md) para detalles de arquitectura y compilación.
 
 Publicado bajo la [MIT License](../LICENSE). Consulta los [avisos de terceros](../THIRD_PARTY_NOTICES.md) para las licencias de dependencias.
+
+## Apoya el desarrollo
+
+Si este proyecto te resulta útil, puedes apoyar mi trabajo a través de [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoya el desarrollo](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

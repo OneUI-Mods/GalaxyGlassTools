@@ -65,3 +65,9 @@
 Подробности об архитектуре и сборке приведены в [руководстве разработчика](development.md).
 
 Исходный код приложения распространяется под лицензией [MIT License](../LICENSE). Лицензии используемых библиотек перечислены в [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## Поддержать разработку
+
+Если этот проект вам полезен, вы можете поддержать мою работу через [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Поддержать разработку](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

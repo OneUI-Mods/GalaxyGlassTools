@@ -58,3 +58,9 @@ Modul memanfaatkan DexKit untuk menemukan target hook secara dinamis (seperti Qu
 Lihat [Panduan pengembang](development.md) untuk detail arsitektur dan build.
 
 Berlisensi [MIT License](../LICENSE). Lihat [pemberitahuan pihak ketiga](../THIRD_PARTY_NOTICES.md) untuk lisensi pustaka dependensi.
+
+## Dukung pengembangan
+
+Jika proyek ini bermanfaat bagi Anda, Anda bisa mendukung pengembangannya melalui [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Dukung pengembangan](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

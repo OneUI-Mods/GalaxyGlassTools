@@ -58,3 +58,9 @@ Hızlı Panel kutucukları (QuickTiles) gibi hedefler DexKit ile dinamik olarak 
 Mimari ve derleme ayrıntıları için [Geliştirici kılavuzu](development.md) belgesine bakın.
 
 [MIT License](../LICENSE) ile lisanslanmıştır. Bağımlılık lisansları için [üçüncü taraf bildirimlerine](../THIRD_PARTY_NOTICES.md) bakın.
+
+## Geliştirmeye destek olun
+
+Bu projeyi yararlı bulduysanız çalışmalarıma [GitHub Sponsors](https://github.com/sponsors/ryuya0124) üzerinden destek olabilirsiniz.
+
+[![Geliştirmeye destek olun](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

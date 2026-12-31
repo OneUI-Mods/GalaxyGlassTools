@@ -60,3 +60,9 @@ CrashGuard는 실행 직후 반복 충돌이 발생한 프로세스의 훅을 �
 구조와 빌드 방법은 [개발자 가이드](development.md)를 참고하세요.
 
 본 앱은 [MIT License](../LICENSE)로 배포되며, 의존성 라이선스는 [서드파티 고지](../THIRD_PARTY_NOTICES.md)에서 확인할 수 있습니다.
+
+## 개발 후원하기
+
+이 프로젝트가 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/ryuya0124)를 통해 개발을 후원해 주세요.
+
+[![개발 후원하기](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

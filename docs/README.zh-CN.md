@@ -58,3 +58,9 @@ CrashGuard 会在目标进程启动后连续崩溃时自动暂停其 Hook（不�
 架构与构建详情请参阅 [开发者文档](development.md)。
 
 本应用采用 [MIT License](../LICENSE) 开源，依赖库授权详见 [第三方声明](../THIRD_PARTY_NOTICES.md)。
+
+## 支持开发
+
+如果这个项目对你有帮助，欢迎通过 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的开发工作。
+
+[![支持开发](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

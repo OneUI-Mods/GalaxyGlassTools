@@ -64,3 +64,9 @@ Chromeのレンダラーなどの孤立プロセスと、Google Play 開発者�
 設計やビルド手順の詳細は[開発者向けドキュメント](docs/development.md)を参照してください。
 
 本アプリは[MIT License](LICENSE)で公開しています。依存ライブラリのライセンスは[第三者ライセンス](THIRD_PARTY_NOTICES.md)で確認できます。
+
+## 開発を応援する
+
+このプロジェクトが役に立ったら、[GitHub Sponsors](https://github.com/sponsors/ryuya0124) で開発を応援していただけるとうれしいです。
+
+[![開発を応援する](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

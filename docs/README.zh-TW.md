@@ -58,3 +58,9 @@ CrashGuard 會在程序啟動後連續發生當機時自動暫停該程序的 Ho
 架構與建置說明請參閱 [開發者文件](development.md)。
 
 本應用程式以 [MIT License](../LICENSE) 釋出，相依函式庫授權請見 [第三方聲明](../THIRD_PARTY_NOTICES.md)。
+
+## 支持開發
+
+如果這個專案對你有幫助，歡迎透過 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的開發工作。
+
+[![支持開發](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

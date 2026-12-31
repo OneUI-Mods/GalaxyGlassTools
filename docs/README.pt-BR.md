@@ -58,3 +58,9 @@ O módulo usa DexKit para localizar alvos dinamicamente (como os blocos QuickTil
 Consulte o [Guia de desenvolvimento](development.md) para detalhes de arquitetura e compilação.
 
 Licenciado sob a [MIT License](../LICENSE). Veja os [avisos de terceiros](../THIRD_PARTY_NOTICES.md) para licenças de dependências.
+
+## Apoie o desenvolvimento
+
+Se este projeto é útil para você, considere apoiar meu trabalho pelo [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoie o desenvolvimento](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

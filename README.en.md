@@ -64,3 +64,9 @@ Release builds use R8 to shrink DEX code, reducing DEX memory use in each proces
 See the [Developer guide](docs/development.md) for architecture and build details.
 
 Galaxy Glass Tools is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licenses.
+
+## Support development
+
+If this project helps you, consider supporting my work on [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Support development](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
