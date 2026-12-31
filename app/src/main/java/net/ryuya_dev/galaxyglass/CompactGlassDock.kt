@@ -22,6 +22,39 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
+/** ドラッグで消えるアイコン自身は追跡せず、同じ列の親は一度だけ記録する。 */
+internal inline fun <T : Any> MutableList<WeakReference<T>>.recordDockIconHost(icon: T, parentOf: (T) -> T?) {
+    val parent = parentOf(icon) ?: return
+    if (none { it.get() === parent }) add(WeakReference(parent))
+}
+
+/** ドック自身の手前までの不透明度を列ごとに求め、最もよく見える列に合わせる。 */
+internal inline fun <T : Any> computeDockContentAlpha(
+    host: T,
+    iconHosts: List<WeakReference<T>>,
+    parentOf: (T) -> T?,
+    isVisible: (T) -> Boolean,
+    alphaOf: (T) -> Float,
+): Float {
+    var maximum = -1f
+    rows@ for (index in iconHosts.indices) {
+        var current = iconHosts[index].get() ?: continue
+        var product = 1f
+        while (current !== host) {
+            product = if (isVisible(current)) combineDockAlpha(product, alphaOf(current)) else 0f
+            // 非表示の列でも、別の階層に移っていたら集計から除外する。
+            current = parentOf(current) ?: continue@rows
+        }
+        if (product == 1f) return 1f
+        maximum = maxOf(maximum, product)
+    }
+    return if (maximum < 0f) 1f else maximum
+}
+
+internal fun combineDockAlpha(ancestorAlpha: Float, contentAlpha: Float): Float =
+    if (ancestorAlpha.isNaN() || contentAlpha.isNaN()) 0f
+    else ancestorAlpha.coerceIn(0f, 1f) * contentAlpha.coerceIn(0f, 1f)
+
 /** 標準アイコン列の配置やタップ領域を変えずにドックを装飾する。 */
 @RequiresApi(33)
 internal class CompactGlassDock(
@@ -81,6 +114,7 @@ internal class CompactGlassDock(
         private val host = WeakReference(view)
         private val density = view.resources.displayMetrics.density
         private val iconRow = Rect()
+        private var iconHosts = emptyList<WeakReference<View>>()
         private val plateBounds = Rect()
         private val hostOffset = IntArray(2)
         private var largestIcon = 0
@@ -173,7 +207,8 @@ internal class CompactGlassDock(
             }
             try {
                 if (!measure(view)) {
-                    if (plate != null && !view.isShown) return
+                    // 列が非表示の間は再計測できなくても描画面を維持する。
+                    if (plate != null && (!view.isShown || contentAlpha() == 0f)) return
                     if (plate != null && (keepDuringLayout || plate?.transitionActive == true)) {
                         // ホームの遷移中は一時的にアイコン列を測定できないことがある。
                         if (!main.hasCallbacks(retryLayout)) main.postDelayed(retryLayout, 280L)
@@ -183,7 +218,7 @@ internal class CompactGlassDock(
                     return
                 }
                 main.removeCallbacks(retryLayout)
-                val current = plate ?: Plate(view).also {
+                val current = plate ?: Plate(view, ::contentAlpha).also {
                     plate = it
                     setBackground(view, it)
                 }
@@ -219,8 +254,11 @@ internal class CompactGlassDock(
             val hostTop = hostOffset[1]
             iconRow.setEmpty()
             largestIcon = 0
-            measureChildren(view, 0, 0)
+            val measuredHosts = mutableListOf<WeakReference<View>>()
+            measureChildren(view, 0, 0, measuredHosts)
             if (iconRow.isEmpty) return false
+            // 遷移中に列を測れないときは、直前の列の非表示状態を引き続き参照する。
+            iconHosts = measuredHosts
             val insets = view.rootWindowInsets
             val nav = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
             val frameLeft = ((nav?.left ?: 0) - hostLeft).coerceAtLeast(0)
@@ -249,18 +287,30 @@ internal class CompactGlassDock(
             return !plateBounds.isEmpty
         }
 
-        private fun measureChildren(parent: ViewGroup, offsetX: Int, offsetY: Int) {
+        private fun contentAlpha(): Float {
+            val view = host.get() ?: return 1f
+            return computeDockContentAlpha(
+                view, iconHosts, { it.parent as? View }, { it.visibility == View.VISIBLE }, { it.alpha },
+            )
+        }
+
+        private fun measureChildren(
+            parent: ViewGroup, offsetX: Int, offsetY: Int, measuredHosts: MutableList<WeakReference<View>>,
+        ) {
             val originX = offsetX - parent.scrollX
             val originY = offsetY - parent.scrollY
             for (index in 0 until parent.childCount) {
                 val child = parent.getChildAt(index)
-                measureIcon(child, originX + child.left, originY + child.top)
+                measureIcon(child, originX + child.left, originY + child.top, measuredHosts)
             }
         }
 
-        private fun measureIcon(child: View, offsetX: Int, offsetY: Int) {
+        private fun measureIcon(
+            child: View, offsetX: Int, offsetY: Int, measuredHosts: MutableList<WeakReference<View>>,
+        ) {
             if (child.visibility != View.VISIBLE || child.width <= 0 || child.height <= 0) return
             if (iconView.isInstance(child)) {
+                measuredHosts.recordDockIconHost(child) { it.parent as? View }
                 val style = iconStyle.invoke(child) ?: return
                 val size = itemSize.invoke(style) as Int
                 val center = iconCenter.invoke(child) as? Point ?: return
@@ -271,7 +321,7 @@ internal class CompactGlassDock(
                 largestIcon = maxOf(largestIcon, size)
                 return
             }
-            if (child is ViewGroup) measureChildren(child, offsetX, offsetY)
+            if (child is ViewGroup) measureChildren(child, offsetX, offsetY, measuredHosts)
         }
 
         private fun restore() {
@@ -295,7 +345,7 @@ internal class CompactGlassDock(
         }
     }
 
-    private inner class Plate(view: View) : Drawable(), Drawable.Callback {
+    private inner class Plate(view: View, private val contentAlpha: () -> Float) : Drawable(), Drawable.Callback {
         private val view = WeakReference(view)
         private val rect = Rect()
         private val density = view.resources.displayMetrics.density
@@ -305,11 +355,12 @@ internal class CompactGlassDock(
             GlassDockWallpaper(view, main, worker, it, ::backdropChanged)
         }
         private val stream = (view as? RelativeLayout)?.let {
-            GlassDockStream(it, main, worker, material, ::streamChanged).apply {
+            GlassDockStream(it, main, worker, material, ::streamChanged, contentAlpha).apply {
                 onWallpaperScaleChanged(wallpaperMonitor.currentScale, wallpaperMonitor.animating)
             }
         }
         private var strength = -1
+        private var lastContentAlpha = 1f
         private var corner = 0f
         private var reported = false
         private var lensReported = false
@@ -338,7 +389,21 @@ internal class CompactGlassDock(
 
         val transitionActive get() = stream?.transitionActive == true
 
-        fun alignBackdrop() = stream?.align()
+        fun alignBackdrop() {
+            stream?.align()
+            if (stream?.ownsPlate != true) syncContentAlpha()
+        }
+
+        private fun syncContentAlpha(): Float {
+            val alpha = contentAlpha()
+            if (alpha != lastContentAlpha) {
+                lastContentAlpha = alpha
+                blur?.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+                // 子の透明度だけが変わっても、親の背景は自動で再描画されない。
+                invalidateSelf()
+            }
+            return alpha
+        }
 
         fun onWallpaperScaleChanged(scale: Float, animating: Boolean) = stream?.onWallpaperScaleChanged(scale, animating)
 
@@ -382,16 +447,26 @@ internal class CompactGlassDock(
         override fun draw(canvas: Canvas) {
             val host = view.get() ?: return
             if (rect.isEmpty || level() <= 0) return
-            val night = dark()
             if (stream?.ownsPlate != true) {
-                // 履歴画面から戻るときは屈折の描画が始まるまで透明なガラス面を描く。
-                if (stream?.supported != true && canvas.isHardwareAccelerated && !drawLens(canvas, host, night)) {
-                    blur?.draw(canvas)
+                val alpha = syncContentAlpha()
+                if (alpha <= 0.001f) return
+                val night = dark()
+                val saved = if (alpha < 0.999f) canvas.saveLayerAlpha(
+                    rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
+                    (alpha * 255f).roundToInt(),
+                ) else null
+                try {
+                    // 履歴画面から戻るときは屈折の描画が始まるまで透明なガラス面を描く。
+                    if (stream?.supported != true && canvas.isHardwareAccelerated && !drawLens(canvas, host, night)) {
+                        blur?.draw(canvas)
+                    }
+                    material.draw(
+                        canvas, rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
+                        corner, corner, strength, night,
+                    )
+                } finally {
+                    if (saved != null) canvas.restoreToCount(saved)
                 }
-                material.draw(
-                    canvas, rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
-                    corner, corner, strength, night,
-                )
             }
             if (!reported) {
                 reported = true

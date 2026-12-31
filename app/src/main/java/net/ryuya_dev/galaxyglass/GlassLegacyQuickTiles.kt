@@ -14,6 +14,8 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
+internal fun isLegacyQuickActive(retired: Boolean, level: Int): Boolean = !retired && level > 0
+
 internal fun resolveLegacyQuickProfile(className: String): GlassMaterial.Profile = when {
     className.endsWith("LargeTileView") -> GlassMaterial.Profile.QUICK_CONTROL
     "Brightness" in className || "Volume" in className -> GlassMaterial.Profile.QUICK_SLIDER
@@ -123,6 +125,7 @@ internal class GlassLegacyQuickTiles(
     }
 
     private inner class QuickPlate(view: View, val stock: Drawable) : DrawableWrapper(stock) {
+        val active: Boolean get() = isLegacyQuickActive(retired, level())
         private val host = WeakReference(view)
         private val profile = resolveLegacyQuickProfile(view.javaClass.simpleName)
         private val density = view.resources.displayMetrics.density
@@ -142,8 +145,8 @@ internal class GlassLegacyQuickTiles(
             val view = host.get()
             val strength = level()
             val window = view?.rootView?.layoutParams as? WindowManager.LayoutParams
-            if (retired || view == null || drawFailed || strength <= 0 || !unlocked() || !canvas.isHardwareAccelerated ||
-                bounds.isEmpty || view.display?.displayId != 0 || window == null ||
+            if (!isLegacyQuickActive(retired, strength) || view == null || drawFailed || !unlocked() ||
+                !canvas.isHardwareAccelerated || bounds.isEmpty || view.display?.displayId != 0 || window == null ||
                 window.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) {
                 super.draw(canvas)
                 return
@@ -194,5 +197,10 @@ internal class GlassLegacyQuickTiles(
             material.drawSurface(canvas, left, top, right, bottom, radii, strength, night,
                 fill = !refracted, rim = true, glint = light, profile = profile)
         }
+    }
+
+    companion object {
+        // 設定を無効にしてもラッパーは残るため、現在の描画強度も確認する。
+        internal fun ownsActiveBackground(view: View): Boolean = (view.background as? QuickPlate)?.active == true
     }
 }

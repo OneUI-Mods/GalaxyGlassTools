@@ -99,7 +99,8 @@ internal object GlassSystemCatalog {
         dialog("sec_fgs_manager_container"),
         dialog("wireless_charging_alignment_dialog"),
         plate("sec_qs_detail_container", "qs_detail_parent"),
-        Layout("qs_panel_multi_sim_preffered_slot", listOf(shadePlate(null, 29))),
+        // シェードを閉じるときにフェードするのはルートではなくボタン列。
+        Layout("qs_panel_multi_sim_preffered_slot", listOf(shadePlate("slot_button_group", 29))),
         root("qs_panel_multi_sim_preffered_slot_popup_menu"),
         Layout("qs_quick_control_bar", listOf(shadePlate(null, 24))),
         root("sec_quick_settings_security_footer", 20),
@@ -280,16 +281,18 @@ internal object GlassSystemCatalog {
         name == NOTIFICATION_SHELF || name == BUBBLE_FLYOUT || name == SAMSUNG_TOOLTIP ||
         name == QS_TOOLTIP || name.startsWith(QUICK_COMPOSE_PREFIX) || name in popupMenus.values || layouts.any { it.name == name }
 
-    fun resolve(resources: Resources): Map<Int, Surface> = buildMap {
+    fun resolve(resources: Resources): Map<Int, Surface> = resolve(resources::getIdentifier)
+
+    internal fun resolve(identifier: (String, String, String) -> Int): Map<Int, Surface> = buildMap {
         for (layout in layouts) {
-            val layoutId = resources.getIdentifier(layout.name, "layout", SYSTEM_UI)
+            val layoutId = identifier(layout.name, "layout", SYSTEM_UI)
             if (layoutId == 0) continue
             val targets = layout.anchors.mapNotNull { anchor ->
                 if (anchor.name == null) Target(ROOT, anchor.cornerDp, anchor.keepFill,
                     shadeBackdrop = anchor.shadeBackdrop, pipButton = anchor.pipButton)
                 else {
                     val pack = if (anchor.name.startsWith("android:")) ANDROID else SYSTEM_UI
-                    val id = resources.getIdentifier(anchor.name.substringAfter(':'), "id", pack)
+                    val id = identifier(anchor.name.substringAfter(':'), "id", pack)
                     id.takeIf { it != 0 }?.let {
                         Target(it, anchor.cornerDp, anchor.keepFill, anchor.powerActionIcon, anchor.shadeBackdrop,
                             anchor.pipButton)

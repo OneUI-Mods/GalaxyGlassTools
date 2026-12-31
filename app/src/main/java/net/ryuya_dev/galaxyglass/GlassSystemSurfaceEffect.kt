@@ -31,8 +31,10 @@ internal class GlassSystemSurfaceEffect(
     private val material: GlassMaterial,
     private val powerActionIcon: Boolean,
     private val pipButton: Boolean = false,
+    quickBar: View? = null,
     private val onDrawn: () -> Unit = {},
 ) {
+    private val quickBar = quickBar?.let(::WeakReference)
     private val outline = Outline()
     private val shape = Rect()
     private val actionCircle by lazy { RectF() }
@@ -331,6 +333,8 @@ internal class GlassSystemSurfaceEffect(
         private val pressLight by lazy { GlassPipPressLight() }
 
         override fun draw(canvas: Canvas) {
+            // 描画直前に背景が差し替わった場合も、旧プレートの縁を重ねない。
+            if (placement == null || quickBar?.get()?.let { GlassLegacyQuickTiles.ownsActiveBackground(it) } == true) return
             material.drawSurface(canvas, bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(),
                 bounds.bottom.toFloat(), radii, strength, dark, fill = fill, rim = true,
                 profile = when {

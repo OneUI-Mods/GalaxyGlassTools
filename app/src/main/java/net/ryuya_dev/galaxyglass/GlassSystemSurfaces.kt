@@ -27,6 +27,9 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
+internal fun needsSurfaceRefresh(visible: Boolean, legacyOwnsBackground: Boolean, hasEffect: Boolean): Boolean =
+    (visible && !legacyOwnsBackground) != hasEffect
+
 /** レイアウト生成時に対象の SystemUI プレートにガラス効果を追加する。 */
 @RequiresApi(33)
 internal class GlassSystemSurfaces(
@@ -357,6 +360,7 @@ internal class GlassSystemSurfaces(
     }
 
     private fun drawShadeBackdrop(view: ViewGroup, canvas: Canvas, plate: Refraction) = safely(plate.name) {
+        if (GlassLegacyQuickTiles.ownsActiveBackground(view)) return@safely
         val source = panelBackdrop() ?: return@safely
         if (!unlocked() || lockScreenVisible() || !screenOn() || reduceTransparency) return@safely
         val layout = view.rootView.layoutParams as? WindowManager.LayoutParams ?: return@safely
@@ -460,6 +464,8 @@ internal class GlassSystemSurfaces(
         private var panelStrength = -1
         private val hasPipButtons = spec.targets.any { it.pipButton }
         private val isPipMenu = spec.name == "pip_menu" || spec.name == "sem_pip_menu"
+        private val isQuickBar = spec.name == "qs_panel_multi_sim_preffered_slot" || spec.name == "qs_quick_control_bar"
+        private val watchPanel = isQuickBar || spec.name in EXISTING_PANEL_PLATES
         private var pipProgress: GlassPipProgress? = null
         // 制御部とコンテナの準備前にメニューが開いたときは後続フレームで再試行する。
         private var pipProgressAttempts = 0
@@ -470,7 +476,7 @@ internal class GlassSystemSurfaces(
             view.addOnLayoutChangeListener(this)
             panelObserver = view.viewTreeObserver.also { observer ->
                 observer.addOnGlobalLayoutListener(this)
-                if (isPipMenu || spec.name in EXISTING_PANEL_PLATES) observer.addOnPreDrawListener(this)
+                if (isPipMenu || watchPanel) observer.addOnPreDrawListener(this)
             }
             firstDraw?.removeListener()
             firstDraw = OneShotPreDrawListener.add(view, ::refresh)
@@ -483,7 +489,7 @@ internal class GlassSystemSurfaces(
             view.removeOnLayoutChangeListener(this)
             panelObserver?.takeIf { it.isAlive }?.let { observer ->
                 observer.removeOnGlobalLayoutListener(this)
-                if (isPipMenu || spec.name in EXISTING_PANEL_PLATES) observer.removeOnPreDrawListener(this)
+                if (isPipMenu || watchPanel) observer.removeOnPreDrawListener(this)
             }
             panelObserver = null
             panelStrength = -1
@@ -495,7 +501,7 @@ internal class GlassSystemSurfaces(
         }
 
         override fun onPreDraw(): Boolean {
-            if (spec.name in EXISTING_PANEL_PLATES) onGlobalLayout()
+            if (watchPanel) onGlobalLayout()
             if (isPipMenu && !retired) {
                 val root = view.get()
                 if (pipProgress == null && pipProgressAttempts < MAX_PIP_PROGRESS_ATTEMPTS && root != null &&
@@ -516,13 +522,18 @@ internal class GlassSystemSurfaces(
         override fun onGlobalLayout() {
             val root = view.get() ?: return
             val current = visibleStrength(root)
-            if (current != panelStrength || (hasPipButtons && current > 0 && pipTargetsChanged(root))) refresh()
+            // バーの背景は寸法や強度が変わらないまま登録・解除されることがある。
+            if (current != panelStrength || ((hasPipButtons || isQuickBar) && current > 0 && targetsChanged(root))) refresh()
         }
 
-        private fun pipTargetsChanged(root: View): Boolean = spec.targets.any { anchor ->
-            val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id) ?: return@any false
+        private fun targetsChanged(root: View): Boolean = spec.targets.any { anchor ->
+            val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id)
+            val hasEffect = target != null && target in effects
+            // バーの対象は一つだけなので、列が削除・交換された場合も古い効果を解放する。
+            if (isQuickBar && !hasEffect && effects.isNotEmpty()) return@any true
+            if (target == null) return@any false
             val visible = target.isShown && target.width > 0 && target.height > 0
-            visible != effects.containsKey(target)
+            needsSurfaceRefresh(visible, isQuickBar && GlassLegacyQuickTiles.ownsActiveBackground(target), hasEffect)
         }
 
         override fun onLayoutChange(
@@ -613,9 +624,10 @@ internal class GlassSystemSurfaces(
             shadeBackdrop: Boolean = false,
             pipButton: Boolean = false,
         ): Boolean {
+            if (GlassLegacyQuickTiles.ownsActiveBackground(target)) return false
             if (owners[target]?.let { it !== this } == true) return false
             val effect = effects.getOrPut(target) {
-                GlassSystemSurfaceEffect(material, powerActionIcon, pipButton) {
+                GlassSystemSurfaceEffect(material, powerActionIcon, pipButton, quickBar = if (isQuickBar) target else null) {
                     if (loggedSurfaces.add(spec.name)) {
                         HookEntry.log("GLASS_SYSTEM_SURFACE_DRAWN ${spec.name}")
                         onSurface(spec.name, GlassSurfaceStage.DRAWN)

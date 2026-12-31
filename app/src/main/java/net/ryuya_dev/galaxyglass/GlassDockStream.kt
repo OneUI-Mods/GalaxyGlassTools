@@ -102,6 +102,7 @@ internal class GlassDockStream(
     private val worker: Executor,
     private val material: GlassMaterial,
     private val changed: () -> Unit,
+    private val contentAlpha: () -> Float = { 1f },
 ) {
     private data class SourceArea(val crop: Rect, val screen: Rect, val refreshRate: Float)
     private data class Update(val bounds: Rect, val radius: Float, val strength: Int, val dark: Boolean)
@@ -304,26 +305,27 @@ internal class GlassDockStream(
         return GlassDockRenderer.Shape(
             bounds.width(), bounds.height(), sample.leftInSource, sample.topInSource,
             sample.screenScaleX, sample.screenScaleY, crop.width(), crop.height(),
-            radius, density, strength / 100f, dark, opacity = effectiveAlpha(owner.get()),
+            radius, density, strength / 100f, dark,
         )
     }
 
-    private fun effectiveAlpha(host: View?): Float {
-        var view = host
+    private fun ancestorAlpha(host: View): Float {
+        var view: View? = host
         var alpha = 1f
         while (view != null) {
             if (view.visibility != View.VISIBLE) return 0f
-            alpha *= view.alpha
+            alpha = combineDockAlpha(alpha, view.alpha)
             view = view.parent as? View
         }
-        return alpha.coerceIn(0f, 1f)
+        return alpha
     }
 
     fun align() {
         main.removeCallbacks(pendingAlign)
         val active = session ?: return
-        val host = active.visibleOutputHost() ?: return stopTransition()
-        active.alignOutput(effectiveAlpha(host), wallpaperTransform(active.source))
+        val host = visibleHost() ?: return stopTransition()
+        active.alignOutput(host, wallpaperTransform(active.source))
+        if (!active.outputConnected) return stopTransition()
         active.setMirrorVisible(true)
         // 静止中は予約しない。描画前の通知と同じフレームに重複して予約しない。
         if (session === active && !framePosted && transitionActive) {
@@ -448,9 +450,19 @@ internal class GlassDockStream(
         }
         private var ready = false
 
-        fun visibleOutputHost(): RelativeLayout? = if (outputToken != null) visibleHost() else null
+        val outputConnected: Boolean get() = outputToken != null
+
+        private fun visibleOutputHost(): RelativeLayout? = if (outputConnected) visibleHost() else null
+
+        private fun syncAlpha(host: View): Float {
+            // 縁取りは親の透明度を継承する。独立した描画面だけに祖先の分も掛ける。
+            val alpha = contentAlpha()
+            if (container.alpha != alpha) container.alpha = alpha
+            return combineDockAlpha(ancestorAlpha(host), alpha)
+        }
 
         fun attach(host: RelativeLayout) {
+            shape = shape.copy(opacity = syncAlpha(host))
             host.addView(container, 0, layout(host))
         }
 
@@ -469,7 +481,7 @@ internal class GlassDockStream(
                 outputBounds.set(bounds)
                 container.layoutParams = layout(host)
             }
-            val next = shape.copy(edgeMix = this.shape.edgeMix)
+            val next = shape.copy(edgeMix = this.shape.edgeMix, opacity = syncAlpha(host))
             if (this.shape == next) return
             this.shape = next
             lastBounds.setEmpty()
@@ -477,11 +489,16 @@ internal class GlassDockStream(
             requestStyle()
         }
 
-        fun alignOutput(effectiveAlpha: Float, wallpaper: BackdropTransform, requestDraw: Boolean = true) {
+        fun alignOutput(host: View, wallpaper: BackdropTransform, requestDraw: Boolean = true) {
+            // 合成後の不透明度が同じでも、縁取りの不透明度だけ変わることがある。
+            val effectiveAlpha = syncAlpha(host)
+            val old = shape
             val outputWidth = output.width
             val outputHeight = output.height
-            if (!output.isAttachedToWindow || outputWidth <= 0 || outputHeight <= 0) return
-            val old = shape
+            if (!outputConnected || !output.isAttachedToWindow || outputWidth <= 0 || outputHeight <= 0) {
+                if (old.opacity != effectiveAlpha) shape = old.copy(opacity = effectiveAlpha)
+                return
+            }
             transform.reset()
             output.transformMatrixToGlobal(transform)
             physicalBounds.set(0f, 0f, outputWidth.toFloat(), outputHeight.toFloat())
@@ -555,7 +572,7 @@ internal class GlassDockStream(
             }
             // 接続直後の描画に最新の位置と倍率を渡し、接続前の出力には描画を予約しない。
             owner.get()?.let { host ->
-                alignOutput(effectiveAlpha(host), wallpaperTransform(source), requestDraw = false)
+                alignOutput(host, wallpaperTransform(source), requestDraw = false)
             }
             handler.post {
                 if (closed || outputToken !== token || !target.isValid) return@post
