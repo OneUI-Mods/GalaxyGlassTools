@@ -49,6 +49,17 @@ import kotlin.math.roundToInt
 internal fun dockTrailingMargin(hostSize: Int, trailingPadding: Int, outputEnd: Int): Int =
     hostSize - trailingPadding - outputEnd
 
+internal enum class DockFrameAction { PRESENT, DRAIN_ONLY, SKIP }
+
+/** 描画できない間も新着フレームを取り込み、仮想ディスプレイの入力キューを詰まらせない。 */
+internal fun dockFrameAction(
+    newFrame: Boolean, hasOutput: Boolean, outputToken: Any?, mirrorVisible: Boolean,
+): DockFrameAction = when {
+    hasOutput && outputToken != null && mirrorVisible -> DockFrameAction.PRESENT
+    newFrame -> DockFrameAction.DRAIN_ONLY
+    else -> DockFrameAction.SKIP
+}
+
 /** ミラーの親には描画用の面が必要なため、旧版のコンテナ面では代用しない。 */
 internal fun resolveRenderingSurfaceControl(type: Class<*>): Method? = runCatching {
     type.getMethod("getRenderingSurfaceControl").takeIf {
@@ -558,10 +569,16 @@ internal class GlassDockStream private constructor(
                 if (visible) {
                     refractionFade?.resume()
                     requestStyle()
-                } else refractionFade?.pause()
+                } else pauseMirror()
             } catch (error: RuntimeException) {
                 fail(this, error)
             }
+        }
+
+        private fun pauseMirror() {
+            // 非表示やミラーの切断後は、復帰時のスタイル再描画より先に古い壁紙を破棄する。
+            if (!closed) graphics?.postAtFrontOfQueue { renderer.invalidateFrame() }
+            refractionFade?.pause()
         }
 
         private fun requestStyle() {
@@ -751,7 +768,7 @@ internal class GlassDockStream private constructor(
             val surface = mirror ?: return
             mirror = null
             mirrorVisible = false
-            refractionFade?.pause()
+            pauseMirror()
             try {
                 if (!surface.isValid) return
                 SurfaceControl.Transaction().use { it.reparent(surface, null).apply() }
@@ -763,11 +780,16 @@ internal class GlassDockStream private constructor(
         private fun present(newFrame: Boolean) {
             // 終了済みのセッションでも、待ち行列の処理が残っている場合がある。
             if (closed || graphics?.looper !== android.os.Looper.myLooper()) return
-            val current = shape
-            // 出力切断後も入力キューに残ったフレームは消化する。
-            if (renderer.hasOutput && (outputToken == null || !mirrorVisible)) return
             try {
-                if (renderer.draw(current, newFrame) && !drewFrame) {
+                val drawn = when (dockFrameAction(newFrame, renderer.hasOutput, outputToken, mirrorVisible)) {
+                    DockFrameAction.PRESENT -> renderer.draw(shape, newFrame)
+                    DockFrameAction.DRAIN_ONLY -> {
+                        renderer.drainFrame()
+                        return
+                    }
+                    DockFrameAction.SKIP -> return
+                }
+                if (drawn && !drewFrame) {
                     drewFrame = true
                     main.post {
                         if (!closed) {

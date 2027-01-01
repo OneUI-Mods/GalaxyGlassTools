@@ -151,9 +151,8 @@ internal class GlassHost(
         reconnectQuickDraws = (previous?.getOrNull(4) as? Array<*>).orEmpty()
             .filterNotNull().map { WeakReference(it) }
         if (systemUi && !briefOnly && !systemSurfacesOnly) {
-            volumePlugin = runCatching { VolumePluginDiscovery(loader) }
+            volumePlugin = runCatching { VolumePluginDiscovery(app, loader, previous?.getOrNull(5)) }
                 .onFailure { HookEntry.log("GLASS_VOLUME_PLUGIN_UNAVAILABLE ${it.javaClass.simpleName}") }.getOrNull()
-            volumePlugin?.reconnect(previous?.getOrNull(5))
         }
         if (systemUi && !briefOnly && Looper.myLooper() == main.looper) {
             // 外観設定の読み込み中でも初回のレイアウト生成を捕捉する。

@@ -132,16 +132,25 @@ internal class GlassDockRenderer : AutoCloseable {
         lastTimestamp = Long.MIN_VALUE
     }
 
+    fun invalidateFrame() {
+        hasFrame = false
+        lastTimestamp = Long.MIN_VALUE
+    }
+
+    /** 出力面と pbuffer のどちらでも、非表示中の空フレームは再描画に使わない。 */
+    fun drainFrame() {
+        invalidateFrame()
+        input?.updateTexImage()
+    }
+
     fun draw(shape: Shape, newFrame: Boolean): Boolean {
         val source = input ?: return false
         if (newFrame) {
-            source.updateTexImage()
             if (!hasOutput) {
-                // 切断中に取り込んだ空フレームを復帰直後の再描画に使わない。
-                hasFrame = false
-                lastTimestamp = Long.MIN_VALUE
+                drainFrame()
                 return false
             }
+            source.updateTexImage()
             val timestamp = source.timestamp
             if (hasFrame && timestamp == lastTimestamp) return false
             lastTimestamp = timestamp

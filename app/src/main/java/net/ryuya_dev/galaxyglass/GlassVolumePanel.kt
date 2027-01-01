@@ -22,11 +22,16 @@ import net.ryuya_dev.galaxyglass.compat.DexRuntimeCache
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import org.luckypray.dexkit.query.enums.StringMatchType
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.util.concurrent.Executor
 import kotlin.math.min
 
-/** Draws into native background layers below the volume controls. */
+/** 旧版で継承した Dialog.onStop は他のダイアログと共有されるためフックしない。 */
+internal fun resolveSoundAssistantStop(window: Class<out Dialog>): Method? =
+    runCatching { window.getDeclaredMethod("onStop") }.getOrNull()
+
+/** 音量コントロールの下にある標準の背景レイヤーに描画する。 */
 @RequiresApi(33)
 internal class GlassVolumePanel(
     private val app: Context,
@@ -65,10 +70,7 @@ internal class GlassVolumePanel(
                     .asSubclass(Dialog::class.java)
                 val onStop = type.getDeclaredMethod("onStop")
                 handles += watchStart(type, expanded, nativeIds)
-                handles += ModernHook.aroundMethod(onStop) { chain ->
-                    safely { stop(chain.thisObject as Dialog) }
-                    chain.proceed()
-                }
+                handles += watchStop(onStop)
             }
             runCatching {
                 val root = app.resources.getIdentifier("volume_dialog_background", "id", app.packageName)
@@ -124,6 +126,11 @@ internal class GlassVolumePanel(
         }
     }
 
+    private fun watchStop(method: Method) = ModernHook.aroundMethod(method) { chain ->
+        safely { stop(chain.thisObject as Dialog) }
+        chain.proceed()
+    }
+
     private fun watchAospDialog(loader: ClassLoader, root: Int) {
         check(root != 0)
         val type = DexSymbols.findClass("com.android.systemui.volume.dialog.VolumeDialog", false, loader)
@@ -176,6 +183,13 @@ internal class GlassVolumePanel(
                         standardHook.unhook()
                         throw error
                     }
+                    // 終了フックを登録できない場合も、従来どおりビューの切断時に片付ける。
+                    for (window in listOf(standard, expanded)) {
+                        val onStop = resolveSoundAssistantStop(window) ?: continue
+                        runCatching { watchStop(onStop) }.onFailure {
+                            HookEntry.log("GLASS_SOUND_ASSISTANT_STOP_UNAVAILABLE ${window.name} ${it.javaClass.simpleName}")
+                        }
+                    }
                     if (ids.effect != 0) watchSoundAssistantEffect(loader)
                     HookEntry.log("GLASS_SOUND_ASSISTANT_READY")
                 }.onFailure { HookEntry.log("GLASS_SOUND_ASSISTANT_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}") }
@@ -210,7 +224,7 @@ internal class GlassVolumePanel(
         val panel = Panel(decor, expanded, ids, aospRoot) { owner.get()?.let(::stop) }
         panels[dialog] = panel
         active = panel
-        // Dialog.onStart runs before the window is added. The owner handler runs after show().
+        // Dialog.onStart はウィンドウの追加前に呼ばれるため、show() が終わってから処理する。
         main.post {
             if (retired || panels[dialog] !== panel || !dialog.isShowing) return@post
             safely {
@@ -379,8 +393,7 @@ internal class GlassVolumePanel(
                 super.draw(canvas)
                 return
             }
-            // Compact's background provides the native idle track. The wider layouts already
-            // have a base blur below this stroke view, and use the glass rim here.
+            // 通常表示では標準のトラックを残す。横長の表示では縁取りの下に既にぼかしがある。
             if (role == Role.COMPACT || role == Role.AOSP) super.draw(canvas)
             outline.setEmpty()
             stock?.getOutline(outline)
@@ -407,7 +420,6 @@ internal class GlassVolumePanel(
     }
 
     private companion object {
-        const val SOUND_ASSISTANT = "com.samsung.android.soundassistant"
         const val REDUCE_TRANSPARENCY = "accessibility_reduce_transparency"
     }
 }
