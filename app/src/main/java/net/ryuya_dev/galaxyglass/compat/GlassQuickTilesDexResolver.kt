@@ -13,6 +13,8 @@ internal object GlassQuickTilesDexResolver {
     private const val CLASS_ID = "\$r8\$classId"
     private const val QS = "com.android.systemui.samsung.quicksetting.ui."
     private const val TILES = "${QS}tiles."
+    const val SLIDER_TRACK_PREFIX = "drawBidirectionalBarTrackProgressThumbContent-"
+    const val ROUND_ICON_PREFIX = "RoundIcon-"
     private const val PANEL = "${QS}panel."
     private const val DETAILS = "${QS}details."
     private const val MEDIA = "${QS}media.components."
@@ -41,6 +43,9 @@ internal object GlassQuickTilesDexResolver {
         val headerActionIconField: String?,
         val sizeMethodName: String?,
         val sliderMethodName: String?,
+        val standaloneSliderMethodName: String?,
+        val sliderTrackMethodName: String?,
+        val roundIconMethodName: String?,
         val detailBgMethodName: String?,
         val oneUi90MediaMethodName: String?,
         val mediaMethodName: String?,
@@ -48,6 +53,21 @@ internal object GlassQuickTilesDexResolver {
     )
 
     data class DndActions(val owner: String, val method: String, val parameters: Int)
+
+    /** 単独の明るさ・音量バーだけを選び、タイル結合型の外枠との重複を避ける。 */
+    internal fun isStandaloneSlider(progress: String?, action: String?): Boolean =
+        progress?.startsWith("${TILES}IconProgressBarKt\$") == true &&
+            (action?.startsWith("${TILES}BrightBarKt\$") == true ||
+                action?.startsWith("${TILES}VolumeBarKt\$") == true)
+
+    /** カード内の小アイコンやグリッド内の円には適用しない。 */
+    internal fun isStandaloneRoundTile(background: String?, isOneCell: Boolean): Boolean =
+        isOneCell && background?.startsWith("${TILES}QuickTileKt\$") == true
+
+    internal fun matchesRoundIcon(parameters: Array<Class<*>>, modifier: Class<*>): Boolean =
+        parameters.size >= 12 && parameters[0] == modifier &&
+            parameters[1].name == "kotlin.jvm.functions.Function0" &&
+            parameters[10] == Boolean::class.javaPrimitiveType
 
     internal fun isHeaderTooltip(fields: List<String>): Boolean = fields.count { it != CLASS_ID } == 1
 
@@ -106,6 +126,9 @@ internal object GlassQuickTilesDexResolver {
             headerActionIconField = map["headerActionIconField"],
             sizeMethodName = map["sizeMethod"],
             sliderMethodName = map["sliderMethod"],
+            standaloneSliderMethodName = map["standaloneSliderMethod"],
+            sliderTrackMethodName = map["sliderTrackMethod"],
+            roundIconMethodName = map["roundIconMethod"],
             detailBgMethodName = map["detailBgMethod"],
             oneUi90MediaMethodName = map["oneUi90MediaMethod"],
             mediaMethodName = map["mediaMethod"],
@@ -199,6 +222,9 @@ internal object GlassQuickTilesDexResolver {
             }
         }.singleOrNull()?.name
         result["sliderMethod"] = findMangledMethod(bridge, "${TILES}IconProgressBarWithTileKt", "IconProgressBarWithTile-")
+        result["standaloneSliderMethod"] = findMangledMethod(bridge, "${TILES}BidirectionalBarKt", "BidirectionalBar-")
+        result["sliderTrackMethod"] = findMangledMethod(bridge, "${TILES}BidirectionalBarKt", SLIDER_TRACK_PREFIX)
+        result["roundIconMethod"] = findMangledMethod(bridge, "${TILES}RoundIconKt", ROUND_ICON_PREFIX)
         result["detailBgMethod"] = findMangledMethod(bridge, "${DETAILS}PopupDetailSceneKt", "DetailBG-")
         result["oneUi90MediaMethod"] = findMangledMethod(bridge, "${MEDIA}OneUI90MediaPlayerPageKt", "OneUI90MediaPlayerPage-")
         result["mediaMethod"] = findMangledMethod(bridge, "${MEDIA}MediaPlayerPageKt", "MediaPlayerPage-")

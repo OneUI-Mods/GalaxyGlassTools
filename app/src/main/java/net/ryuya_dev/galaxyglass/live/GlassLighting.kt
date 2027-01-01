@@ -20,7 +20,7 @@ internal class GlassLighting : GlassLightingV1 {
         val edgeColors: IntArray
         when (profile) {
             Profile.APP_CHROME -> {
-                // Flush bars fade into the surrounding content instead of lighting up all four edges.
+                // 周囲と連続するバーは四辺を光らせず、コンテンツに向けて薄くする。
                 val tone = if (dark) 0x667b91 else 0x8ca6bc
                 val horizontal = width >= height
                 val wash = LinearGradient(0f, 0f,
@@ -38,7 +38,7 @@ internal class GlassLighting : GlassLightingV1 {
                 edgeColors = intArrayOf(color(white, 204), color(white, 101),
                     color(shade, if (dark) 76 else 55), color(white, if (dark) 86 else 119))
             }
-            Profile.QUICK_CONTROL -> {
+            Profile.QUICK_CONTROL, Profile.QUICK_SLIDER -> {
                 val tintColor = if (dark) 0x1d2026 else 0xf5f6f9
                 bodyColors = intArrayOf(color(white, 23), fillTint(tintColor, 45), fillTint(tintColor, 58))
                 edgeColors = intArrayOf(color(white, 198), color(white, 91), color(shade, 108), color(white, 113))
@@ -72,20 +72,15 @@ internal class GlassLighting : GlassLightingV1 {
                 } else {
                     intArrayOf(fillTint(white, 75), fillTint(0xe3edf4, 39), fillTint(0xcddce9, 52))
                 }
-                // Leave room for the curved inner highlight to illuminate this narrow outer rim.
+                // 内側の曲面のハイライトが映えるよう、外周の光を抑える。
                 edgeColors = intArrayOf(color(white, 157), color(white, 68),
                     color(shade, if (dark) 94 else 82), color(0xc2dcf3, 107))
             }
-            Profile.QUICK_GROUP, Profile.QUICK_SLIDER, Profile.NOTIFICATION -> {
+            Profile.QUICK_GROUP, Profile.NOTIFICATION -> {
                 val tintColor = if (dark) 0x23262d else 0xf5f6f9
-                val tintAlpha = when (profile) {
-                    Profile.QUICK_GROUP -> 27
-                    Profile.QUICK_SLIDER -> 36
-                    else -> 43
-                }
+                val tintAlpha = if (profile == Profile.QUICK_GROUP) 27 else 43
                 bodyColors = intArrayOf(color(white, 17), fillTint(tintColor, tintAlpha), fillTint(tintColor, tintAlpha + 7))
-                val highlight = if (profile == Profile.QUICK_SLIDER) 161 else 131
-                edgeColors = intArrayOf(color(white, highlight), color(white, 57), color(shade, 99), color(white, 66))
+                edgeColors = intArrayOf(color(white, 131), color(white, 57), color(shade, 99), color(white, 66))
             }
         }
         val body = LinearGradient(

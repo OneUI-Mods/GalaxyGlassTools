@@ -26,10 +26,10 @@ import com.google.android.material.tabs.TabLayout
 import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeResult
 import net.ryuya_dev.galaxyglass.FrameworkServiceConnection.ScopeState
 
-/** SystemUI は通知とクイック設定の修正を読み込んだ世代から有効にする。 */
+/** SystemUI は円形タイルと音量アイコンの視認性を改善した世代から有効にする。 */
 internal fun hostVersionMatches(key: String, version: Int): Boolean {
     val minimum = when {
-        key.startsWith(GlassTargets.SYSTEM_UI + ".") -> 106
+        key.startsWith(GlassTargets.SYSTEM_UI + ".") -> 109
         key.startsWith(GlassTargets.CAPTURE + ".") -> 24
         else -> BuildConfig.VERSION_CODE
     }

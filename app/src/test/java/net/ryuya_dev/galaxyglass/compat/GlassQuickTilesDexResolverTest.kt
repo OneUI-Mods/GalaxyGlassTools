@@ -5,6 +5,9 @@ import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.bindings
 import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.findDndActions
 import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.headerActionIcon
 import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.isHeaderTooltip
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.isStandaloneRoundTile
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.isStandaloneSlider
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.matchesRoundIcon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,6 +17,71 @@ import org.junit.Test
 class GlassQuickTilesDexResolverTest {
     private val classId = "\$r8\$classId"
     private val details = "com.android.systemui.samsung.quicksetting.ui.details."
+    private val tiles = "com.android.systemui.samsung.quicksetting.ui.tiles."
+
+    @Test
+    fun standaloneSlidersRequireBothTheProgressAndActionOwners() {
+        val progress = tiles + "IconProgressBarKt\$\$ExternalSyntheticLambda9"
+        for (bar in listOf("BrightBar", "VolumeBar")) {
+            val action = tiles + bar + "Kt\$\$ExternalSyntheticLambda5"
+            assertTrue(isStandaloneSlider(progress, action))
+            assertTrue(isStandaloneSlider(progress, action.replace("5", "17")))
+            assertFalse(isStandaloneSlider(progress.replace("ProgressBar", "ProgressBarWithTile"), action))
+            assertFalse(isStandaloneSlider(progress, action.replace("BarKt", "BarWithTileKt")))
+            assertFalse(isStandaloneSlider(null, action))
+        }
+        assertFalse(isStandaloneSlider(progress, tiles + "OtherBarKt\$1"))
+        assertFalse(isStandaloneSlider(progress, null))
+    }
+
+    @Test
+    fun roundTileRequiresTheQuickTileBackgroundAndOneCell() {
+        val background = tiles + "QuickTileKt\$QuickTile\$8\$1\$6\$1\$7\$1"
+        assertTrue(isStandaloneRoundTile(background, true))
+        assertFalse(isStandaloneRoundTile(background, false))
+        for (owner in listOf("QuickTileBoxItemLayoutKt", "CompanionQuickTileKt", "TopBannerButtonKt", "QuickTileKtOther")) {
+            assertFalse(isStandaloneRoundTile(tiles + owner + "\$1", true))
+        }
+        assertFalse(isStandaloneRoundTile(null, true))
+    }
+
+    @Test
+    fun roundIconRequiresTheOneUiNineParameterLayout() {
+        val modifier = Any::class.java
+        val parameters = Array<Class<*>>(15) { Any::class.java }
+        parameters[1] = Function0::class.java
+        parameters[10] = Boolean::class.javaPrimitiveType!!
+        assertTrue(matchesRoundIcon(parameters, modifier))
+        // One UI 8.5 の RoundIcon-3f6hBDE は 10 引数で、単独タイルの判定情報がない。
+        assertFalse(matchesRoundIcon(parameters.copyOfRange(0, 10), modifier))
+        assertFalse(matchesRoundIcon(parameters.copyOfRange(0, 11), modifier))
+        for (index in listOf(0, 1, 10)) {
+            assertFalse(matchesRoundIcon(parameters.copyOf().apply { this[index] = String::class.java }, modifier))
+        }
+        parameters[10] = Boolean::class.javaObjectType
+        assertFalse(matchesRoundIcon(parameters, modifier))
+    }
+
+    @Test
+    fun sliderAndRoundIconMethodsSurviveTheNewCacheGeneration() {
+        val track = "drawBidirectionalBarTrackProgressThumbContent-Uzs9YN0"
+        val round = "RoundIcon-It-hVyY"
+        for (name in listOf("BidirectionalBar-jXKm8Ak", "BidirectionalBar-Ld4roP0")) {
+            val stored = GenerationStore.encode(GenerationStore.Result("ready", mapOf(
+                "standaloneSliderMethod" to name, "sliderMethod" to "IconProgressBarWithTile-S4AO9yg",
+                "sliderTrackMethod" to track, "roundIconMethod" to round,
+            )))
+            val resolved = bindings(GenerationStore.decode(stored).bindings)
+            assertEquals(name, resolved.standaloneSliderMethodName)
+            assertEquals("IconProgressBarWithTile-S4AO9yg", resolved.sliderMethodName)
+            assertEquals(track, resolved.sliderTrackMethodName)
+            assertEquals(round, resolved.roundIconMethodName)
+        }
+        assertNull(bindings(emptyMap()).standaloneSliderMethodName)
+        assertNull(bindings(emptyMap()).sliderTrackMethodName)
+        assertNull(bindings(emptyMap()).roundIconMethodName)
+        assertEquals("glass-quick-tiles-v4", DexKitConfig.QUICK_TILES_RULE)
+    }
 
     @Test
     fun tooltipIgnoresOnlyTheR8Discriminator() {

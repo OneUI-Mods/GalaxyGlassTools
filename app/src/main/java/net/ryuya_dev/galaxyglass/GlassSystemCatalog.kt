@@ -4,6 +4,9 @@ import android.content.res.Resources
 
 /** One UI 9 BZI9 の SystemUI APK で確認済みの標準ビュー。 */
 internal object GlassSystemCatalog {
+    const val BRIGHTNESS = "sec_quick_settings_brightness_dialog"
+    const val MEDIA_BUTTONS = "qspanel_media_devices_bar_layout"
+
     data class Target(
         val id: Int,
         val cornerDp: Int = 0,
@@ -81,7 +84,8 @@ internal object GlassSystemCatalog {
         dialog("letterbox_education_dialog_layout"),
         dialog("letterbox_restart_dialog_layout"),
         dialog("closure_state_alert_ui_dialog", "closure_state_alert_background"),
-        dialog("sec_quick_settings_brightness_dialog"),
+        // フローティング表示では従来のダイアログ面だけを使う。
+        Layout(BRIGHTNESS, listOf(shadePlate("slider_container", 24)), dialog = true),
         dialog("font_scaling_dialog"),
         dialog("zen_mode_duration_dialog"),
         dialog("zen_mode_turn_on_dialog_container"),
@@ -173,7 +177,7 @@ internal object GlassSystemCatalog {
         Layout("qs_customize_top_summary_and_buttons_land", listOf(Anchor("left_button", 22), Anchor("right_button", 22))),
         Layout("qs_customize_main_button", listOf(Anchor(null, 22))),
         Layout("qs_setting_edit_actionbar", listOf(Anchor("action_arrow", 21))),
-        Layout("qspanel_media_devices_bar_layout", listOf(shadePlate("device_touch_area", 24), shadePlate("media_touch_area", 24))),
+        Layout(MEDIA_BUTTONS, listOf(shadePlate("quickcontrol_title", 24), shadePlate("media_title", 24))),
 
         // デバイス操作とフレックスモードは背景をキャプチャせずに表示できる。
         dialog("controls_dialog"),

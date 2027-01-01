@@ -32,18 +32,18 @@ internal class GlassSystemSurfaceEffect(
     private val powerActionIcon: Boolean,
     private val pipButton: Boolean = false,
     quickBar: View? = null,
+    val pill: QuickPill? = null,
     private val onDrawn: () -> Unit = {},
 ) {
     private val quickBar = quickBar?.let(::WeakReference)
     private val outline = Outline()
     private val shape = Rect()
+    private val trackBounds = if (pill == QuickPill.BRIGHTNESS) Rect() else null
     private val actionCircle by lazy { RectF() }
     private val screenToLocal by lazy { Matrix() }
     private val radii = FloatArray(8)
     private val layer = Plate()
-    private var background: Drawable? = null
-    private var originalAlpha = 255
-    private var appliedAlpha: Int? = null
+    private val stockAlpha = StockFillAlpha()
     private var placement: Placement? = null
     private var nativeOutline = false
     private var appliedTint = material.tint
@@ -63,11 +63,9 @@ internal class GlassSystemSurfaceEffect(
         if (placement == Placement.BACKGROUND && view.background !== layer) placement = null
         val stock = view.background?.takeUnless { it === layer }
         val density = view.resources.displayMetrics.density
-        if (stock !== background) {
-            restoreAlpha()
-            background = stock
-        }
+        val fill = pill?.fill(view)
         val resolved = when {
+            pill != null -> resolvePill(view, fill)
             powerActionIcon -> resolvePowerActionCircle(view, density)
             pipButton -> resolvePipButtonCircle(view, stock, density)
             else -> resolveShape(view, stock, density * fallbackDp)
@@ -77,7 +75,7 @@ internal class GlassSystemSurfaceEffect(
             return false
         }
         val dark = view.resources.configuration.isNightModeActive
-        val asBackground = stock == null && !powerActionIcon && !pipButton && !keepFill
+        val asBackground = pill == null && stock == null && !powerActionIcon && !pipButton && !keepFill
         val nextPlacement = if (asBackground) Placement.BACKGROUND else Placement.OVERLAY
         val appearanceChanged = placement != nextPlacement || layer.fill != (asBackground || pipButton) ||
             layer.strength != strength ||
@@ -90,6 +88,7 @@ internal class GlassSystemSurfaceEffect(
         radii.copyInto(layer.radii)
 
         if (asBackground) {
+            stockAlpha.restore()
             if (placement == Placement.OVERLAY) view.overlay.remove(layer)
             layer.fill = true
             if (view.background !== layer) setBackgroundPreservingPadding(view, layer)
@@ -101,16 +100,57 @@ internal class GlassSystemSurfaceEffect(
             placement = Placement.OVERLAY
             // 状態別の背景と波紋の不透明度は所有者に任せる。
             // 背後の情報量が多い場合も標準の塗りを残して前景のコントラストを保つ。
-            if (!keepFill && !pipButton && (nativeOutline || boundedPlate) && (stock is GradientDrawable || stock is ColorDrawable ||
+            if (pill != null) {
+                stockAlpha.update(fill, strength, pill.reduction)
+                if (appearanceChanged) (view.parent as? View)?.invalidate()
+            } else if (!keepFill && !pipButton && (nativeOutline || boundedPlate) && (stock is GradientDrawable || stock is ColorDrawable ||
                 (stock is InsetDrawable && stock.drawable is GradientDrawable))) {
-                if (stock.alpha != appliedAlpha) originalAlpha = stock.alpha
-                val alpha = (originalAlpha * (1f - 0.42f * strength / 100f)).roundToInt()
-                if (stock.alpha != alpha) stock.mutate().alpha = alpha
-                appliedAlpha = alpha
-            } else restoreAlpha()
+                stockAlpha.update(stock, strength, .42f)
+            } else stockAlpha.restore()
         }
         if (appearanceChanged) layer.invalidateSelf()
         return true
+    }
+
+    fun pillChanged(view: View): Boolean {
+        if (pill == null) return false
+        val fill = pill.fill(view)
+        return stockAlpha.changed(fill) || (trackBounds != null && pillBounds(view, fill, trackBounds) != shape)
+    }
+
+    private fun pillBounds(view: View, fill: Drawable?, out: Rect): Rect {
+        if (pill == QuickPill.BRIGHTNESS && fill != null && !fill.bounds.isEmpty) {
+            // トラックの座標は SeekBar のパディングを除いた領域が原点。
+            out.set(fill.bounds)
+            out.offset(view.paddingLeft, view.paddingTop)
+            if (out.intersect(0, 0, view.width, view.height)) return out
+        }
+        out.set(0, 0, view.width, view.height)
+        return out
+    }
+
+    private fun resolvePill(view: View, fill: Drawable?): Boolean {
+        pillBounds(view, fill, shape)
+        radii.fill(minOf(shape.width(), shape.height()) * .5f)
+        return true
+    }
+
+    /** 子の描画直前に親の座標系で屈折と薄い色を描く。縁だけは子の上に残す。 */
+    fun drawPill(view: View, canvas: Canvas, backdrop: GlassPanelBackdrop?): Boolean {
+        val profile = pill?.profile ?: return false
+        if (placement == null || !view.isShown || view.alpha <= 0f) return false
+        val saved = canvas.save()
+        try {
+            canvas.translate(view.left.toFloat(), view.top.toFloat())
+            if (!view.matrix.isIdentity) canvas.concat(view.matrix)
+            val refracted = backdrop != null && drawRefraction(view, canvas, backdrop, .86f * view.alpha)
+            material.drawSurface(canvas, shape.left.toFloat(), shape.top.toFloat(), shape.right.toFloat(),
+                shape.bottom.toFloat(), radii, layer.strength, layer.dark, fill = true, rim = false,
+                opacity = view.alpha, profile = profile)
+            return refracted
+        } finally {
+            canvas.restoreToCount(saved)
+        }
     }
 
     private fun resolvePipButtonCircle(view: View, stock: Drawable?, density: Float): Boolean {
@@ -300,14 +340,8 @@ internal class GlassSystemSurfaceEffect(
         if (placement == Placement.OVERLAY) view.overlay.remove(layer)
         if (placement == Placement.BACKGROUND && view.background === layer) setBackgroundPreservingPadding(view, null)
         placement = null
-        restoreAlpha()
-        background = null
-    }
-
-    private fun restoreAlpha() {
-        val before = background ?: return
-        if (appliedAlpha != null && before.alpha == appliedAlpha) before.alpha = originalAlpha
-        appliedAlpha = null
+        stockAlpha.restore()
+        if (pill != null) (view.parent as? View)?.invalidate()
     }
 
     private fun setBackgroundPreservingPadding(view: View, drawable: Drawable?) {
@@ -338,6 +372,7 @@ internal class GlassSystemSurfaceEffect(
             material.drawSurface(canvas, bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(),
                 bounds.bottom.toFloat(), radii, strength, dark, fill = fill, rim = true,
                 profile = when {
+                    pill != null -> pill.profile
                     pipButton -> GlassMaterial.Profile.PIP_CONTROL
                     powerActionIcon -> GlassMaterial.Profile.POWER_ACTION
                     else -> GlassMaterial.Profile.SYSTEM_SURFACE

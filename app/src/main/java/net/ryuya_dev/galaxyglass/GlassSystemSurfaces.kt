@@ -20,6 +20,8 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.ListPopupWindow
 import android.widget.PopupWindow
+import android.widget.SeekBar
+import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
@@ -32,8 +34,15 @@ internal fun needsSurfaceRefresh(visible: Boolean, legacyOwnsBackground: Boolean
 
 internal fun isQuickBarLayout(name: String): Boolean = when (name) {
     "qs_panel_multi_sim_preffered_slot", "qs_quick_control_bar",
-    "qspanel_media_devices_bar_layout", "sec_media_view" -> true
+    GlassSystemCatalog.MEDIA_BUTTONS, GlassSystemCatalog.BRIGHTNESS, "sec_media_view" -> true
     else -> false
+}
+
+internal fun shadePill(layout: String, inShade: Boolean, floating: Boolean, hasPanel: Boolean): QuickPill? = when {
+    !inShade || floating || hasPanel -> null
+    layout == GlassSystemCatalog.BRIGHTNESS -> QuickPill.BRIGHTNESS
+    layout == GlassSystemCatalog.MEDIA_BUTTONS -> QuickPill.BUTTON
+    else -> null
 }
 
 /** レイアウト生成時に対象の SystemUI プレートにガラス効果を追加する。 */
@@ -43,6 +52,7 @@ internal class GlassSystemSurfaces(
     loader: ClassLoader,
     private val main: Handler,
     private val strength: () -> Int,
+    private val quickStrength: () -> Int,
     private val lockStrength: () -> Int,
     private val lockScreenVisible: () -> Boolean,
     private val unlocked: () -> Boolean,
@@ -53,6 +63,7 @@ internal class GlassSystemSurfaces(
     private val canUseShadeBackdrop: Boolean,
     private val onTransparencyChanged: () -> Unit,
     private val onDrawn: () -> Unit,
+    private val onQuickDrawn: () -> Unit,
     private val onLockDrawn: () -> Unit,
     private val onSurface: (String, GlassSurfaceStage) -> Unit,
 ) {
@@ -62,9 +73,10 @@ internal class GlassSystemSurfaces(
     private val windows = WeakHashMap<View, WeakReference<Window>>()
     private val loggedSurfaces = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val loggedRefractions = mutableSetOf<String>()
-    private val refracting = WeakHashMap<ViewGroup, Refraction>()
+    private val refracting = WeakHashMap<View, Refraction>()
     private val notificationPlates = WeakHashMap<View, Unit>()
     private val artworkId = app.resources.getIdentifier("sec_album_art", "id", app.packageName)
+    private val sliderId = app.resources.getIdentifier("slider", "id", app.packageName)
     private val parentPanelId = app.resources.getIdentifier("parentPanel", "id", "android")
     private val samsungParentPanelId = app.resources.getIdentifier("parentPanel", "id", app.packageName)
     @Volatile private var reduceTransparency = reducedTransparency()
@@ -111,7 +123,7 @@ internal class GlassSystemSurfaces(
         }
         installNativePopups()
         installPopup(SAMSUNG_TOOLTIP) {
-            tips = GlassSamsungTips({ if (allowsEditorGlass()) strength() else 0 }) {
+            tips = GlassSamsungTips({ if (allowsPanelGlass()) strength() else 0 }) {
                 reportDrawn(SAMSUNG_TOOLTIP)
             }
         }
@@ -183,11 +195,13 @@ internal class GlassSystemSurfaces(
     }
 
     fun backdropChanged() {
-        refracting.snapshotKeys().forEach(View::invalidate)
+        for ((view, plate) in refracting.snapshotPairs()) {
+            if (plate.effect.pill == null) view.invalidate() else (view.parent as? View)?.invalidate()
+        }
         notificationPlates.snapshotKeys().filter(View::isShown).forEach(View::invalidate)
     }
 
-    fun allowsEditorGlass(): Boolean = !reduceTransparency && unlocked() && screenOn()
+    fun allowsPanelGlass(): Boolean = !reduceTransparency && unlocked() && screenOn()
 
     private fun reportDrawn(name: String) {
         if (!loggedSurfaces.add(name)) return
@@ -211,7 +225,7 @@ internal class GlassSystemSurfaces(
             val canvas = chain.args[0] as Canvas
             val level = strength()
             val window = view.rootView.layoutParams as? WindowManager.LayoutParams
-            if (level <= 0 || !allowsEditorGlass() || !main.looper.isCurrentThread ||
+            if (level <= 0 || !allowsPanelGlass() || !main.looper.isCurrentThread ||
                 !canvas.isHardwareAccelerated || window == null ||
                 window.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) {
                 return@aroundMethod chain.proceed()
@@ -355,8 +369,11 @@ internal class GlassSystemSurfaces(
                 if (!main.looper.isCurrentThread || refracting.isEmpty()) return@aroundMethod chain.proceed()
                 val group = chain.thisObject as ViewGroup
                 val plate = refracting[group]
+                val target = chain.args[1] as View
+                val pill = if (target is TextView || target is SeekBar) refracting[target] else null
+                if (pill?.effect?.pill != null) drawShadeBackdrop(target, chain.args[0] as Canvas, pill)
                 val result = chain.proceed()
-                if (plate?.media == true && (chain.args[1] as View).id == artworkId) {
+                if (plate?.media == true && target.id == artworkId) {
                     drawShadeBackdrop(group, chain.args[0] as Canvas, plate)
                 }
                 result
@@ -367,14 +384,15 @@ internal class GlassSystemSurfaces(
         }
     }
 
-    private fun drawShadeBackdrop(view: ViewGroup, canvas: Canvas, plate: Refraction) = safely(plate.name) {
-        if (GlassLegacyQuickTiles.ownsActiveBackground(view)) return@safely
-        val source = panelBackdrop() ?: return@safely
+    private fun drawShadeBackdrop(view: View, canvas: Canvas, plate: Refraction) = safely(plate.name) {
+        if (retired || GlassLegacyQuickTiles.ownsActiveBackground(view)) return@safely
+        val source = panelBackdrop()
         if (!unlocked() || lockScreenVisible() || !screenOn() || reduceTransparency) return@safely
         val layout = view.rootView.layoutParams as? WindowManager.LayoutParams ?: return@safely
         if (layout.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return@safely
-        if (plate.effect.drawBackdrop(view, canvas, source, if (plate.media) 0.46f else 0.78f) &&
-            loggedRefractions.add(plate.name)) {
+        val refracted = if (plate.effect.pill != null) plate.effect.drawPill(view, canvas, source)
+            else source != null && plate.effect.drawBackdrop(view, canvas, source, if (plate.media) 0.46f else 0.78f)
+        if (refracted && loggedRefractions.add(plate.name)) {
             HookEntry.log("GLASS_SYSTEM_SURFACE_REFRACTION ${plate.name}")
             onSurface(plate.name, GlassSurfaceStage.REFRACTED)
         }
@@ -406,7 +424,10 @@ internal class GlassSystemSurfaces(
         }
         if (attached.isEmpty()) return
         windows[decor] = WeakReference(window)
-        attached.forEach { it.refresh() }
+        attached.forEach {
+            it.resolvePill(decor)
+            it.refresh()
+        }
     }
 
     private fun observeExistingShade() = safely("existing shade") {
@@ -429,10 +450,17 @@ internal class GlassSystemSurfaces(
                 val spec = known[layout] ?: continue
                 find(id)?.let { observe(it, spec) }
             }
-            for ((layout, id) in EXISTING_PANEL_PLATES) {
-                val spec = known[layout] ?: continue
-                find(id)?.let { observe(it, spec) }
+            // 折りたたみ・展開・ミラーには同じ ID のバーが複数ある。再接続時だけ全件を拾う。
+            val plates = EXISTING_PANEL_PLATES.mapNotNull { (layout, name) ->
+                val spec = known[layout] ?: return@mapNotNull null
+                val id = app.resources.getIdentifier(name, "id", app.packageName)
+                if (id != 0) id to spec else null
+            }.toMap()
+            fun visit(view: View) {
+                plates[view.id]?.let { observe(view, it) }
+                if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
             }
+            visit(root)
             find("qs_detail_container")?.let { view ->
                 known["sec_qs_detail_container"]?.let { observe(view, it) }
             }
@@ -473,6 +501,8 @@ internal class GlassSystemSurfaces(
         private val hasPipButtons = spec.targets.any { it.pipButton }
         private val isPipMenu = spec.name == "pip_menu" || spec.name == "sem_pip_menu"
         private val isQuickBar = isQuickBarLayout(spec.name)
+        private val isBrightness = spec.name == GlassSystemCatalog.BRIGHTNESS
+        private var pill: QuickPill? = null
         private val watchPanel = isQuickBar || spec.name in EXISTING_PANEL_PLATES
         private var pipProgress: GlassPipProgress? = null
         // 制御部とコンテナの準備前にメニューが開いたときは後続フレームで再試行する。
@@ -480,6 +510,7 @@ internal class GlassSystemSurfaces(
         private var checkedPipUnlock = false
 
         override fun onViewAttachedToWindow(view: View) {
+            resolvePill(view.rootView)
             if (spec.notificationControls == GlassSystemCatalog.NotificationControls.PLATE) notificationPlates[view] = Unit
             view.addOnLayoutChangeListener(this)
             panelObserver = view.viewTreeObserver.also { observer ->
@@ -488,6 +519,24 @@ internal class GlassSystemSurfaces(
             }
             firstDraw?.removeListener()
             firstDraw = OneShotPreDrawListener.add(view, ::refresh)
+        }
+
+        fun resolvePill(decor: View) {
+            if (!isBrightness && spec.name != GlassSystemCatalog.MEDIA_BUTTONS) return
+            val hasPanel = isBrightness && ((parentPanelId != 0 && decor.findViewById<View>(parentPanelId) != null) ||
+                (samsungParentPanelId != 0 && decor.findViewById<View>(samsungParentPanelId) != null))
+            pill = shadePill(spec.name, decor.javaClass.name == SHADE_ROOT, windows[decor]?.get()?.isFloating == true,
+                hasPanel)
+        }
+
+        private fun target(root: View, anchor: GlassSystemCatalog.Target): View? {
+            val view = if (anchor.id == 0) root else root.findViewById<View>(anchor.id) ?: return null
+            return when (pill) {
+                // 内側の丸角コンテナや左右の余白を含めず、実際にトラックを描く子を選ぶ。
+                QuickPill.BRIGHTNESS -> if (sliderId != 0) view.findViewById<View>(sliderId) as? SeekBar else null
+                QuickPill.BUTTON -> view as? TextView
+                null -> if (isBrightness || spec.name == GlassSystemCatalog.MEDIA_BUTTONS) null else view
+            }
         }
 
         override fun onViewDetachedFromWindow(view: View) {
@@ -537,15 +586,17 @@ internal class GlassSystemSurfaces(
         private fun targetsChanged(root: View): Boolean {
             var retained = 0
             for (anchor in spec.targets) {
-                val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id) ?: continue
-                val hasEffect = target in effects
+                val target = target(root, anchor) ?: continue
+                val effect = effects[target]
+                if (effect?.pillChanged(target) == true) return true
+                val hasEffect = effect != null
                 if (hasEffect) retained++
                 val visible = target.isShown && target.width > 0 && target.height > 0
                 val owned = isQuickBar && GlassLegacyQuickTiles.ownsActiveBackground(target)
                 if (needsSurfaceRefresh(visible, owned, hasEffect)) return true
             }
             // メディアバーには複数の対象がある。削除・交換された列の効果だけが残る場合も解放する。
-            return isQuickBar && retained < effects.size
+            return isQuickBar && !(isBrightness && pill == null) && retained < effects.size
         }
 
         override fun onLayoutChange(
@@ -561,6 +612,7 @@ internal class GlassSystemSurfaces(
                 })
             val level = when {
                 onLock && locked -> lockStrength()
+                pill != null && !locked && unlocked() -> quickStrength()
                 !onLock && !locked && unlocked() -> strength()
                 else -> 0
             }
@@ -584,6 +636,7 @@ internal class GlassSystemSurfaces(
 
         fun refresh() = safely(spec.name) {
             val root = view.get() ?: return@safely
+            if (retired) return@safely
             if (hasPipButtons && !checkedPipUnlock && !unlocked() && !lockScreenVisible() &&
                 root.width > 0 && root.isShown && screenOn()) {
                 // SystemUI の再読み込み後は USER_PRESENT の再通知なしでロック解除が継続する場合がある。
@@ -603,11 +656,11 @@ internal class GlassSystemSurfaces(
             val kept = mutableSetOf<View>()
             var styled = false
             for (anchor in spec.targets) {
-                val target = if (anchor.id == 0) root else root.findViewById<View>(anchor.id) ?: continue
+                val target = target(root, anchor) ?: continue
                 styled = apply(target, level, anchor.cornerDp, kept, anchor.keepFill,
                     anchor.powerActionIcon, anchor.shadeBackdrop, anchor.pipButton) || styled
             }
-            if (spec.dialog) {
+            if (spec.dialog && pill == null) {
                 val decor = root.rootView
                 val window = windows[decor]?.get()
                 if (!styled) {
@@ -639,17 +692,18 @@ internal class GlassSystemSurfaces(
             if (GlassLegacyQuickTiles.ownsActiveBackground(target)) return false
             if (owners[target]?.let { it !== this } == true) return false
             val effect = effects.getOrPut(target) {
-                GlassSystemSurfaceEffect(material, powerActionIcon, pipButton, quickBar = if (isQuickBar) target else null) {
+                GlassSystemSurfaceEffect(material, powerActionIcon, pipButton,
+                    quickBar = if (isQuickBar) target else null, pill = pill) {
                     if (loggedSurfaces.add(spec.name)) {
                         HookEntry.log("GLASS_SYSTEM_SURFACE_DRAWN ${spec.name}")
                         onSurface(spec.name, GlassSurfaceStage.DRAWN)
                     }
-                    if (lockScreenVisible()) onLockDrawn() else onDrawn()
+                    if (pill != null) onQuickDrawn() else if (lockScreenVisible()) onLockDrawn() else onDrawn()
                 }
             }
             if (!effect.update(target, level, corner, keepFill, boundedPlate = corner > 0)) return false
             if (pipButton) pipControls?.attach(target, effect)
-            if (shadeBackdrop && canUseShadeBackdrop && target is ViewGroup) {
+            if (shadeBackdrop && canUseShadeBackdrop && (target is ViewGroup || pill != null)) {
                 refracting[target] = Refraction(spec.name, effect, spec.name in MEDIA_LAYOUTS)
             }
             kept += target
@@ -667,7 +721,7 @@ internal class GlassSystemSurfaces(
             pipControls?.detach(target)
             effects.remove(target)?.restore(target)
             if (target !== view.get()) target.removeOnLayoutChangeListener(this)
-            if (target is ViewGroup) refracting.remove(target)
+            refracting.remove(target)
             if (owners[target] === this) owners.remove(target)
         }
     }
@@ -712,24 +766,26 @@ internal class GlassSystemSurfaces(
         }
     }
 
-    private companion object {
-        const val MAX_PIP_PROGRESS_ATTEMPTS = 30
-        const val REDUCE_TRANSPARENCY = "accessibility_reduce_transparency"
-        const val SHADE_ROOT = "com.android.systemui.shade.NotificationShadeWindowView"
-        const val SHADE_FOOTER = "com.android.systemui.statusbar.notification.footer.ui.view.FooterView"
-        const val LOCK_MEDIA_CONTAINER = "com.android.systemui.statusbar.notification.stack.MediaContainerView"
-        val MEDIA_LAYOUTS = setOf("oneui_90_sec_media_view", "sec_media_view")
-        val EXISTING_LOCKSCREEN = mapOf(
+    companion object {
+        private const val MAX_PIP_PROGRESS_ATTEMPTS = 30
+        private const val REDUCE_TRANSPARENCY = "accessibility_reduce_transparency"
+        private const val SHADE_ROOT = "com.android.systemui.shade.NotificationShadeWindowView"
+        private const val SHADE_FOOTER = "com.android.systemui.statusbar.notification.footer.ui.view.FooterView"
+        private const val LOCK_MEDIA_CONTAINER = "com.android.systemui.statusbar.notification.stack.MediaContainerView"
+        private val MEDIA_LAYOUTS = setOf("oneui_90_sec_media_view", "sec_media_view")
+        private val EXISTING_LOCKSCREEN = mapOf(
             "keyguard_sec_affordance_view_left" to "left_shortcut_area",
             "keyguard_sec_affordance_view_right" to "right_shortcut_area",
             "ongoing_nowbar_view" to "ongoing_activity_nowbar_view",
         )
         val EXISTING_PANEL_PLATES = mapOf(
+            GlassSystemCatalog.BRIGHTNESS to "brightness_slider",
+            GlassSystemCatalog.MEDIA_BUTTONS to "media_device_bar",
             "status_bar_notification_dnd_status" to "notification_dnd_status_text_icon_container",
             "qs_panel_multi_sim_preffered_slot" to "qs_multi_sim_preffered_slot",
             "sec_status_bar_notification_shelf" to "notification_shelf_text_area",
         )
-        val EXISTING_CHIPS = listOf("ongoing_activity_chip_content", "sec_ongoing_activity_chip_item",
+        private val EXISTING_CHIPS = listOf("ongoing_activity_chip_content", "sec_ongoing_activity_chip_item",
             "samsung_ongoing_call_chip", "samsung_ongoing_cast_chip")
     }
 }

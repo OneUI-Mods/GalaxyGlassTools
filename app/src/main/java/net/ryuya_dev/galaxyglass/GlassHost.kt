@@ -480,11 +480,13 @@ internal class GlassHost(
     private fun installSystemSurfaces() {
         systemSurfaces = GlassSystemSurfaces(
             app, loader, main, { if (appearance.systemSurfaces) appearance.strength else 0 },
+            { if (!systemSurfacesOnly && appearance.quick) appearance.strength else 0 },
             { if (appearance.lockScreen) appearance.strength else 0 }, ::lockScreenVisible,
             { unlocked }, ::refreshPopupUnlock, { screenInteractive }, material,
             { panelBackdrop }, !systemSurfacesOnly,
             ::refreshQuickSurfaces,
             { markDrawn(GlassAppearance.SYSTEM_SURFACES) },
+            { markDrawn(GlassAppearance.QUICK) },
             { markDrawn(GlassAppearance.LOCK_SCREEN) },
             ::reportSurface,
         )
@@ -492,11 +494,13 @@ internal class GlassHost(
 
     @RequiresApi(33)
     private fun installQuickSurfaces(allowLegacyFallback: Boolean = true) {
-        val strength = { if (appearance.quick) appearance.strength else 0 }
+        val strength = {
+            if (appearance.quick && systemSurfaces?.allowsPanelGlass() != false) appearance.strength else 0
+        }
         if (!composePlatesUnavailable) {
             try {
                 quick = GlassQuickTiles(loader, app.resources, strength,
-                    { if (appearance.systemSurfaces && systemSurfaces?.allowsEditorGlass() == true) appearance.strength else 0 },
+                    { if (appearance.systemSurfaces && systemSurfaces?.allowsPanelGlass() == true) appearance.strength else 0 },
                     { if (appearance.volume) appearance.strength else 0 },
                     ::isNight, { unlocked }, { shadeLight.pointer }, material, app.resources.displayMetrics.density,
                     { panelBackdrop }, { markDrawn(GlassAppearance.QUICK) },
@@ -594,11 +598,15 @@ internal class GlassHost(
 
     @RequiresApi(33)
     private fun refreshPanelSurfaces(backdropOnly: Boolean = false) {
-        if (appearance.quick || appearance.systemSurfaces) refreshQuickSurfaces()
+        if (appearance.quick || appearance.systemSurfaces) {
+            // 指の動きや壁紙の更新ごとに音量アイコンの再レイアウトを発生させない。
+            quick?.invalidateDrawNodes()
+            legacyQuick?.refresh()
+        }
         if (appearance.notifications) {
             if (backdropOnly) cards?.backdropChanged() else cards?.refresh()
         }
-        if (appearance.systemSurfaces) systemSurfaces?.backdropChanged()
+        if (appearance.quick || appearance.systemSurfaces) systemSurfaces?.backdropChanged()
     }
 
     private fun installShadeTouch() {

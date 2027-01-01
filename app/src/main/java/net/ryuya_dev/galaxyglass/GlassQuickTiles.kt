@@ -1,16 +1,31 @@
 package net.ryuya_dev.galaxyglass
 
-import android.graphics.Canvas
+import android.content.res.ColorStateList
 import android.content.res.Resources
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
+import android.view.View
+import android.widget.ImageView
 import androidx.annotation.RequiresApi
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.Bindings
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.ROUND_ICON_PREFIX
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.SLIDER_TRACK_PREFIX
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.isStandaloneRoundTile
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.isStandaloneSlider
+import net.ryuya_dev.galaxyglass.compat.GlassQuickTilesDexResolver.matchesRoundIcon
+import java.lang.ref.WeakReference
+import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier as JvmModifier
-import java.lang.reflect.InvocationHandler
 import java.util.WeakHashMap
 
-/** 標準の背景だけを調整し、タイル名とアイコンの描画は Samsung に任せる。 */
+/** メディア音量は 0～150 段階で、20 未満では白い進捗がアイコンの中央に届かない。 */
+internal fun shouldUseLightVolumeIcon(stream: Int, volume: Int, dark: Boolean, sliderStrength: Int): Boolean =
+    dark && sliderStrength > 0 && (volume <= 0 || (stream == 3 && volume < 20))
+
+/** 標準の背景と低音量時のアイコン色を調整し、レイアウトとアニメーションは Samsung に任せる。 */
 @RequiresApi(33)
 internal class GlassQuickTiles(
     loader: ClassLoader,
@@ -32,6 +47,7 @@ internal class GlassQuickTiles(
 ) {
     internal enum class Surface(val profile: GlassMaterial.Profile) {
         CARD(GlassMaterial.Profile.QUICK_CONTROL),
+        CIRCLE_TILE(GlassMaterial.Profile.QUICK_CONTROL),
         GRID(GlassMaterial.Profile.QUICK_GROUP),
         SLIDER(GlassMaterial.Profile.QUICK_SLIDER),
         SIM_BAR(GlassMaterial.Profile.QUICK_GROUP),
@@ -54,7 +70,69 @@ internal class GlassQuickTiles(
         EDITOR(GlassMaterial.Profile.SYSTEM_SURFACE);
 
         val coreQuick: Boolean get() = this == CARD || this == GRID || this == SLIDER
+
+        /** Compose の sRGB 色に限り、標準の色相を保ったまま背景の不透明度を下げる。 */
+        fun backgroundColor(stock: Long, level: Int): Long {
+            if (level <= 0 || stock and 0xffffffffL != 0L) return stock
+            val alpha = (stock ushr 56).toInt() and 0xff
+            val reduction = when (this) {
+                SLIDER -> .85f
+                CIRCLE_TILE -> {
+                    val r = (stock ushr 48).toInt() and 0xff
+                    val g = (stock ushr 40).toInt() and 0xff
+                    val b = (stock ushr 32).toInt() and 0xff
+                    val maxChannel = maxOf(r, g, b)
+                    // 点灯中の白やアクセント色を残し、消灯中の半透明な白と区別する。
+                    if (alpha >= 0xc0 && maxChannel >= 0xa0) .32f else .72f
+                }
+                CARD, SIM_BAR, EMPTY_MEDIA, CONTROL_BAR -> .70f
+                EDITOR, PANEL_SETTINGS, PANEL_SUBMENU -> .45f
+                PRIVACY_PANEL -> .24f
+                else -> .55f
+            }
+            val adjustedAlpha = (alpha * (1f - reduction * level.coerceAtMost(100) / 100f)).toLong()
+            return stock and 0x00ffffffffffffffL or (adjustedAlpha shl 56)
+        }
     }
+
+    /** トラックの描画中だけ、進捗やサムとは別に描かれる白い矩形を減光する。 */
+    internal class SliderTrack(private val level: () -> Int) {
+        private val drawing = ThreadLocal<Boolean>()
+        private val sources = ArrayList<WeakReference<Any>>()
+
+        // 結合型も同じ描画関数を使う。構成時と描画時に共通する進捗ラムダの同一性で区別する。
+        @Synchronized
+        fun bind(progress: Any?, standalone: Boolean) {
+            if (progress == null) return
+            for (index in sources.indices.reversed()) {
+                val source = sources[index].get()
+                if (source === progress) {
+                    if (!standalone) sources.removeAt(index)
+                    return
+                }
+                if (source == null) sources.removeAt(index)
+            }
+            if (standalone) sources.add(WeakReference(progress))
+        }
+
+        @Synchronized
+        private fun matches(progress: Any?) = progress != null && sources.indices.any { sources[it].get() === progress }
+
+        inline fun <T> draw(progress: Any?, content: () -> T): T {
+            val previous = drawing.get()
+            drawing.set(matches(progress))
+            try {
+                return content()
+            } finally {
+                if (previous == null) drawing.remove() else drawing.set(previous)
+            }
+        }
+
+        fun rectColor(stock: Long): Long =
+            if (stock == 0x26ffffff00000000L && drawing.get() == true) Surface.SLIDER.backgroundColor(stock, level())
+            else stock
+    }
+
     private data class Clip(val surface: Surface, val nativeShape: Any)
     private data class Size(val packed: Long, val layoutDirection: Any, val density: Float)
     private data class Frame(
@@ -84,6 +162,8 @@ internal class GlassQuickTiles(
     private val drawnSurfaces = mutableSetOf<Surface>()
     private val refractedSurfaces = mutableSetOf<Surface>()
     private val drawNodes = WeakHashMap<Any, Unit>()
+    private val volumeIcons = WeakHashMap<View, Int>()
+    private val updateVolumeLayout: Method?
     private val modifiers = object : LinkedHashMap<Clip, Any>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Clip, Any>?) = size > 24
     }
@@ -261,6 +341,9 @@ internal class GlassQuickTiles(
         }
         runCatching { installEditorButtons(loader, resources, modifier, then, ::overlay) }
             .onFailure { HookEntry.log("GLASS_QUICK_EDITOR_BUTTONS_UNAVAILABLE ${it.javaClass.simpleName}") }
+        updateVolumeLayout = runCatching { installVolumeIconContrast(loader, resources) }
+            .onFailure { HookEntry.log("GLASS_QUICK_VOLUME_ICON_UNAVAILABLE ${it.javaClass.simpleName}") }
+            .getOrNull()
     }
 
     private enum class PlateMode { CLIP, FILL, CLIPPED_FILL, BOX, ROW, SUBMENU }
@@ -277,6 +360,7 @@ internal class GlassQuickTiles(
         var clipModifier: Any? = null
         var nativeShape: Any? = null
         var boxShape: Any? = null
+        var transparentSliderBox = false
         var rows = 0
         var bound = false
     }
@@ -300,7 +384,8 @@ internal class GlassQuickTiles(
         val box = runCatching {
             type("com.android.systemui.samsung.quicksetting.ui.common.uielement.BoxWithOutlineKt").declaredMethods.single {
                 it.name.startsWith("BoxWithOutline-") && it.parameterCount == 10 &&
-                    it.parameterTypes[0] == modifier && it.parameterTypes[5] == rounded
+                    it.parameterTypes[0] == modifier && it.parameterTypes[4] == Long::class.javaPrimitiveType &&
+                    it.parameterTypes[5] == rounded
             }
         }.getOrNull()
         val boxMode = if (box != null) PlateMode.BOX else PlateMode.CLIPPED_FILL
@@ -316,22 +401,13 @@ internal class GlassQuickTiles(
             val surface = drawingSurface.get() ?: return@aroundMethod chain.proceed()
             val node = chain.thisObject
             val stock = color.getLong(node)
-            val level = strength(surface)
+            val adjusted = surface.backgroundColor(stock, strength(surface))
             drawingSurface.remove()
             try {
-                if (level > 0 && stock and 0xffffffffL == 0L) {
-                    val reduction = when (surface) {
-                        Surface.CARD, Surface.SIM_BAR, Surface.EMPTY_MEDIA, Surface.CONTROL_BAR -> .70f
-                        Surface.EDITOR, Surface.PANEL_SETTINGS, Surface.PANEL_SUBMENU -> .45f
-                        Surface.PRIVACY_PANEL -> .24f
-                        else -> .55f
-                    }
-                    val alpha = ((stock ushr 56) * (1f - reduction * level / 100f)).toLong()
-                    color.setLong(node, stock and 0x00ffffffffffffffL or (alpha shl 56))
-                }
+                if (adjusted != stock) color.setLong(node, adjusted)
                 chain.proceed()
             } finally {
-                color.setLong(node, stock)
+                if (adjusted != stock) color.setLong(node, stock)
                 drawingSurface.set(surface)
             }
         }
@@ -340,7 +416,9 @@ internal class GlassQuickTiles(
             val pass = active.get() ?: return@aroundMethod result
             val nativeShape = chain.args[1]
             if (pass.bound || !rounded.isInstance(nativeShape)) return@aroundMethod result
-            when (pass.renderer.mode) {
+            // 壁紙付きのバーは BoxWithOutline が背景を省くので、同じ形のクリップに一度だけ重ねる。
+            val mode = if (pass.transparentSliderBox && pass.boxShape === nativeShape) PlateMode.CLIP else pass.renderer.mode
+            when (mode) {
                 PlateMode.CLIP -> {
                     pass.bound = true
                     then.invoke(result, overlay(pass.surface, requireNotNull(nativeShape)))
@@ -358,10 +436,12 @@ internal class GlassQuickTiles(
                 val pass = active.get() ?: return@aroundMethod chain.proceed()
                 if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
                 pass.boxShape = chain.args[5]
+                pass.transparentSliderBox = pass.surface == Surface.SLIDER && chain.args[4] == 0L
                 try {
                     chain.proceed()
                 } finally {
                     pass.boxShape = null
+                    pass.transparentSliderBox = false
                 }
             }
             ModernHook.deoptimize(box)
@@ -387,6 +467,12 @@ internal class GlassQuickTiles(
             } ?: return@aroundMethod chain.proceed()
             pass.bound = true
             val args = chain.args.toTypedArray()
+            if (pass.surface == Surface.CIRCLE_TILE) {
+                // 丸型タイルだけは屈折の上に標準の点灯色を重ね、縁の光を最前面に描く。
+                args[0] = then.invoke(args[0], overlay(pass.surface, nativeShape))
+                args[0] = then.invoke(args[0], mask(pass.surface))
+                return@aroundMethod chain.proceed(args)
+            }
             args[0] = then.invoke(args[0], mask(pass.surface))
             then.invoke(chain.proceed(args), overlay(pass.surface, nativeShape))
         }
@@ -413,9 +499,11 @@ internal class GlassQuickTiles(
             then.invoke(result, overlay(pass.surface, rowShape))
         }
 
+        var sliderTrack: SliderTrack? = null
         fun register(dex: Bindings?, options: GlassAppearance?) {
             val qs = "com.android.systemui.samsung.quicksetting.ui."
             val tiles = qs + "tiles."
+            val standaloneBar = tiles + "BidirectionalBarKt"
             val media = qs + "media.components."
             val panel = qs + "panel."
             val settings = qs + "settings."
@@ -425,8 +513,11 @@ internal class GlassQuickTiles(
             val renderers = listOfNotNull(
                 Renderer(Surface.CARD, tiles + "IconTextTileBackgroundKt", "IconTextTileBackground",
                     boxMode, if (box != null) 4 else 3),
+                Renderer(Surface.CIRCLE_TILE, tiles + "RoundIconKt", dex?.roundIconMethodName ?: ROUND_ICON_PREFIX, boxMode),
                 Renderer(Surface.GRID, tiles + "QuickTileBoxKt", "QuickTileBox", PlateMode.CLIP, 5),
                 Renderer(Surface.SLIDER, tiles + "IconProgressBarWithTileKt", dex?.sliderMethodName ?: "IconProgressBarWithTile-", PlateMode.CLIP),
+                // 単独バーはサブコンポーズ時に、8.5 はクリップ直後、9 は BoxWithOutline 内で背景を付ける。
+                Renderer(Surface.SLIDER, standaloneBar, dex?.standaloneSliderMethodName ?: "BidirectionalBar-", boxMode),
                 dex?.simBarClass?.let { Renderer(Surface.SIM_BAR, it, "invoke", boxMode, 3) },
                 Renderer(Surface.SIM_POPUP, "base.packages.SystemUI.samsung.compose_qs.src." + tiles +
                     "MultiSIMPreferredPopupKt", "MultiSIMPreferredPopup", PlateMode.CLIPPED_FILL),
@@ -472,7 +563,20 @@ internal class GlassQuickTiles(
                 }
                 val method = type(renderer.owner).declaredMethods.single {
                     (it.name == renderer.method || (renderer.method.endsWith("-") && it.name.startsWith(renderer.method))) &&
-                        (renderer.parameters == null || it.parameterCount == renderer.parameters)
+                        (renderer.parameters == null || it.parameterCount == renderer.parameters) &&
+                        (renderer.surface != Surface.CIRCLE_TILE || matchesRoundIcon(it.parameterTypes, modifier))
+                }
+                val bidirectional = renderer.owner == standaloneBar
+                if (bidirectional) {
+                    val parameters = method.parameterTypes
+                    check((parameters.size == 17 || parameters.size == 19) && parameters[0] == modifier &&
+                        parameters[1].name == "kotlin.jvm.functions.Function0" &&
+                        parameters[12].name == "kotlin.jvm.functions.Function1")
+                    if (sliderTrack == null) {
+                        runCatching { installSliderTrack(loader, method.declaringClass, dex?.sliderTrackMethodName) }
+                            .onSuccess { sliderTrack = it }
+                            .onFailure { HookEntry.log("GLASS_QUICK_TRACK_UNAVAILABLE ${it.javaClass.simpleName}") }
+                    }
                 }
                 if (method in registered) return@runCatching
                 val isPrivacyPanel = if (renderer.surface == Surface.DETAIL_PANEL) {
@@ -481,6 +585,17 @@ internal class GlassQuickTiles(
                 ModernHook.deoptimize(method)
                 hooks += ModernHook.aroundMethod(method) { chain ->
                     val previous = active.get()
+                    if (bidirectional) {
+                        val progress = chain.args[1]
+                        val selected = previous?.surface != Surface.SLIDER &&
+                            isStandaloneSlider(progress?.javaClass?.name, chain.args[12]?.javaClass?.name)
+                        sliderTrack?.bind(progress, selected)
+                        if (!selected) return@aroundMethod chain.proceed()
+                    }
+                    if (renderer.surface == Surface.CIRCLE_TILE && (previous != null ||
+                            !isStandaloneRoundTile(chain.args[1]?.javaClass?.name, chain.args[10] as Boolean))) {
+                        return@aroundMethod chain.proceed()
+                    }
                     val surface = if (isPrivacyPanel?.invoke(chain.args.getOrNull(2)) == true) {
                         Surface.PRIVACY_PANEL
                     } else renderer.surface
@@ -510,6 +625,120 @@ internal class GlassQuickTiles(
         }
         // 音量パネルなどだけが解決された場合は汎用フックを解除し、従来のバーに切り替える。
         check(registered.values.any { it.coreQuick }) { "No core Quick Panel Compose plates resolved" }
+    }
+
+    private fun installVolumeIconContrast(loader: ClassLoader, resources: Resources): Method {
+        val owner = DexSymbols.findClass("com.android.systemui.volume.view.icon.QPVolumeIcon", false, loader)
+            .asSubclass(View::class.java)
+        val updateLayout = owner.getDeclaredMethod("updateLayout", Int::class.javaPrimitiveType).apply {
+            check(returnType == Void.TYPE && !JvmModifier.isStatic(modifiers))
+            isAccessible = true
+        }
+        val supportsAnimated = owner.getDeclaredMethod("getSupportAnimatedIcon").apply {
+            check(returnType == Boolean::class.javaPrimitiveType && !JvmModifier.isStatic(modifiers))
+            isAccessible = true
+        }
+        val iconField = owner.getDeclaredField("icon").apply {
+            check(type == View::class.java && !JvmModifier.isStatic(modifiers))
+            isAccessible = true
+        }
+        val streamField = owner.getDeclaredField("stream").apply {
+            check(type == Int::class.javaPrimitiveType && !JvmModifier.isStatic(modifiers))
+            isAccessible = true
+        }
+
+        fun id(name: String) = resources.getIdentifier(name, "id", "com.android.systemui")
+        val defaultId = id("volume_default_icon")
+        val animatedIds = intArrayOf(
+            id("volume_icon_mute_splash"), id("volume_media_icon_mute"), id("volume_media_icon_note"),
+            id("volume_media_icon_wave_l"), id("volume_media_icon_wave_s"),
+        )
+        val white = ColorStateList.valueOf(Color.WHITE)
+        fun View.image(id: Int): ImageView? = if (id == 0) null else findViewById<View>(id) as? ImageView
+
+        ModernHook.deoptimize(updateLayout)
+        hooks += ModernHook.aroundMethod(updateLayout) { chain ->
+            // 純正のレイアウトと警告色の設定を先に完了させ、暗いガラス上でだけ白に変える。
+            val result = chain.proceed()
+            val view = chain.thisObject as? View ?: return@aroundMethod result
+            val volume = chain.args[0] as Int
+            synchronized(volumeIcons) { volumeIcons[view] = volume }
+            runCatching {
+                val stream = streamField.getInt(view)
+                if (!shouldUseLightVolumeIcon(stream, volume, dark(), strength(Surface.SLIDER))) return@runCatching
+                val icon = iconField.get(view) as? View ?: return@runCatching
+                if (supportsAnimated.invoke(view) == true) {
+                    for (id in animatedIds) icon.image(id)?.imageTintList = white
+                } else {
+                    (icon as? ImageView ?: icon.image(defaultId))?.imageTintList = white
+                }
+            }
+            result
+        }
+        return updateLayout
+    }
+
+    private fun refreshVolumeIcons() {
+        val updateLayout = updateVolumeLayout ?: return
+        val snapshot = synchronized(volumeIcons) { volumeIcons.snapshotPairs() }
+        for ((view, volume) in snapshot) {
+            if (!view.isAttachedToWindow) continue
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                runCatching { updateLayout.invoke(view, volume) }
+            } else {
+                view.post {
+                    if (!view.isAttachedToWindow) return@post
+                    // 待機中に音量が変わった場合は新しい値を優先し、解除後は退避した値で復元する。
+                    val latest = synchronized(volumeIcons) { volumeIcons[view] } ?: volume
+                    runCatching { updateLayout.invoke(view, latest) }
+                }
+            }
+        }
+    }
+
+    private fun installSliderTrack(loader: ClassLoader, owner: Class<*>, resolvedName: String?): SliderTrack? {
+        val track = owner.declaredMethods.singleOrNull {
+            if (resolvedName != null) it.name == resolvedName else it.name.startsWith(SLIDER_TRACK_PREFIX)
+        } ?: return null
+        val parameters = track.parameterTypes
+        val long = Long::class.javaPrimitiveType
+        val scope = "androidx.compose.ui.graphics.drawscope."
+        if (!JvmModifier.isStatic(track.modifiers) || track.returnType != Void.TYPE || parameters.size != 7 ||
+            parameters[0].name != scope + "DrawScope" || parameters[1].name != "kotlin.jvm.functions.Function0" ||
+            parameters[2] != Boolean::class.javaPrimitiveType || parameters[3].name != "androidx.compose.ui.unit.LayoutDirection" ||
+            parameters[4] != long || parameters[5] != long || parameters[6] != long
+        ) return null
+
+        // One UI 9 が直接呼ぶ既定引数版を優先し、委譲先との二重フックを避ける。
+        fun type(name: String) = DexSymbols.findClass(name, false, loader)
+        val drawScope = parameters[0]
+        val rectArgs = arrayOf(long, long, long, Float::class.javaPrimitiveType,
+            type(scope + "DrawStyle"), type("androidx.compose.ui.graphics.ColorFilter"), Int::class.javaPrimitiveType)
+        val tint = SliderTrack { strength(Surface.SLIDER) }
+        fun hookRect(rect: Method, colorIndex: Int) = ModernHook.aroundMethod(rect) { chain ->
+            val stock = chain.args[colorIndex] as Long
+            val adjusted = tint.rectColor(stock)
+            if (adjusted == stock) return@aroundMethod chain.proceed()
+            val args = chain.args.toTypedArray()
+            args[colorIndex] = adjusted
+            chain.proceed(args)
+        }
+        ModernHook.deoptimize(track)
+        val context = ModernHook.aroundMethod(track) { chain -> tint.draw(chain.args[1]) { chain.proceed() } }
+        try {
+            val draw = runCatching {
+                hookRect(drawScope.getDeclaredMethod("drawRect-n-J9OG0\$default", drawScope, *rectArgs, Int::class.javaPrimitiveType), 1)
+            }.getOrElse {
+                hookRect(type(scope + "CanvasDrawScope").getDeclaredMethod("drawRect-n-J9OG0", *rectArgs), 0)
+            }
+            hooks += context
+            hooks += draw
+        } catch (error: Throwable) {
+            context.unhook()
+            throw error
+        }
+        HookEntry.log("GLASS_QUICK_TRACK_READY ${track.name}")
+        return tint
     }
 
     private fun privacyPanelMatcher(detailBackground: Method): ((Any?) -> Boolean)? =
@@ -678,12 +907,20 @@ internal class GlassQuickTiles(
 
     fun close() {
         releaseHooks()
+        // フック解除後の純正処理で色を戻してから記録を破棄する。
+        refreshVolumeIcons()
+        synchronized(volumeIcons) { volumeIcons.clear() }
         callbacks.detach()
-        refresh()
+        invalidateDrawNodes()
         modifiers.clear()
     }
 
     fun refresh() {
+        refreshVolumeIcons()
+        invalidateDrawNodes()
+    }
+
+    fun invalidateDrawNodes() {
         val invalidate = invalidateDraw ?: return
         for (node in drawNodes.snapshotKeys()) {
             try {

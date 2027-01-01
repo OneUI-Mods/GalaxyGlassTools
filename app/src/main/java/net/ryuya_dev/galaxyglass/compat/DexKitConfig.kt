@@ -7,7 +7,7 @@ internal object DexKitConfig {
         get() = net.ryuya_dev.galaxyglass.BuildConfig.VERSION_CODE
 
     const val PROFILE_HASH = "022fc847dafbd68baebd2064fe63d75b7176f7c630fcd42ef4dac9b13f3b3082"
-    const val QUICK_TILES_RULE = "glass-quick-tiles-v2"
+    const val QUICK_TILES_RULE = "glass-quick-tiles-v4"
     val FEATURE_PREFIXES = setOf("volumestar-glass-v2", QUICK_TILES_RULE)
     val HOSTS = setOf("com.sec.android.app.launcher", "com.android.systemui")
     val TARGETS = HOSTS + "com.samsung.android.soundassistant"

@@ -76,8 +76,8 @@ class GlassTargetsAndDexConfigTest {
     @Test
     fun staleSystemUiRequiresReloadButCaptureKeepsItsCompatibilityRange() {
         for (key in listOf("com.android.systemui.glass_quick", GlassSurfaceStage.SYSTEM_STATUS_PREFIX + "test")) {
-            assertFalse(hostVersionMatches(key, 105))
-            assertTrue(hostVersionMatches(key, 106))
+            assertFalse(hostVersionMatches(key, 108))
+            assertTrue(hostVersionMatches(key, 109))
             assertFalse(hostVersionMatches(key, BuildConfig.VERSION_CODE + 1))
         }
         val capture = GlassTargets.CAPTURE + "." + GlassTargets.CAPTURE_SETTING
