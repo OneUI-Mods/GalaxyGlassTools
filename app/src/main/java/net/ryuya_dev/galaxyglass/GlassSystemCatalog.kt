@@ -264,6 +264,9 @@ internal object GlassSystemCatalog {
     const val EDITOR = "quick_panel_editor"
     const val QUICK_COMPOSE_PREFIX = "quick_compose_"
     const val LOCK_NOTIFICATIONS = "lockscreen_notification_card"
+    const val NOW_BAR_CARD = "lockscreen_now_bar_card"
+    // カード内の ID はプラグインの読み込み時に決まるため、固定の対象を持たない。
+    val nowBarCard = Surface(NOW_BAR_CARD, emptyList(), dialog = false, lockScreen = true, notificationControls = null)
     const val NOTIFICATION_SHELF = "notification_shelf"
     const val BUBBLE_FLYOUT = "notification_bubble_flyout"
 
@@ -281,7 +284,7 @@ internal object GlassSystemCatalog {
 
     fun popupSurface(name: String): Surface? = popupSurfaces[name]
 
-    fun isDiagnosticName(name: String): Boolean = name == EDITOR || name == LOCK_NOTIFICATIONS ||
+    fun isDiagnosticName(name: String): Boolean = name == EDITOR || name == LOCK_NOTIFICATIONS || name == NOW_BAR_CARD ||
         name == NOTIFICATION_SHELF || name == BUBBLE_FLYOUT || name == SAMSUNG_TOOLTIP ||
         name == QS_TOOLTIP || name.startsWith(QUICK_COMPOSE_PREFIX) || name in popupMenus.values || layouts.any { it.name == name }
 

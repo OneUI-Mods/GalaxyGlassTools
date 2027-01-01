@@ -508,7 +508,7 @@ class GlassActivity : AppCompatActivity() {
                     "notification_guts" -> getString(R.string.glass_surface_notification_controls)
                     "notification_2025_conversation_info" -> getString(R.string.glass_surface_conversation)
                     "notification_2025_partial_conversation_info" -> getString(R.string.glass_surface_partial_conversation)
-                    "ongoing_nowbar_view" -> getString(R.string.glass_surface_now_bar)
+                    "ongoing_nowbar_view", GlassSystemCatalog.NOW_BAR_CARD -> getString(R.string.glass_surface_now_bar)
                     "charger_nowbar_view" -> getString(R.string.glass_surface_now_bar_charging)
                     else -> name.replace('_', ' ')
                 }

@@ -68,6 +68,8 @@ internal class GlassSystemSurfaces(
     private val onSurface: (String, GlassSurfaceStage) -> Unit,
 ) {
     private val catalog = GlassSystemCatalog.resolve(app.resources)
+    private val nowBarCards = GlassNowBarCards()
+    private val hooks = mutableListOf<ModernHook.Handle>()
     private val scopes = WeakHashMap<View, Scope>()
     private val owners = WeakHashMap<View, Scope>()
     private val windows = WeakHashMap<View, WeakReference<Window>>()
@@ -75,10 +77,11 @@ internal class GlassSystemSurfaces(
     private val loggedRefractions = mutableSetOf<String>()
     private val refracting = WeakHashMap<View, Refraction>()
     private val notificationPlates = WeakHashMap<View, Unit>()
-    private val artworkId = app.resources.getIdentifier("sec_album_art", "id", app.packageName)
-    private val sliderId = app.resources.getIdentifier("slider", "id", app.packageName)
-    private val parentPanelId = app.resources.getIdentifier("parentPanel", "id", "android")
-    private val samsungParentPanelId = app.resources.getIdentifier("parentPanel", "id", app.packageName)
+    private val nowBarRootId = viewId("now_bar_rootview", GlassTargets.SYSTEM_UI)
+    private val artworkId = viewId("sec_album_art")
+    private val sliderId = viewId("slider")
+    private val parentPanelId = viewId("parentPanel", "android")
+    private val samsungParentPanelId = viewId("parentPanel")
     @Volatile private var reduceTransparency = reducedTransparency()
     private var tips: GlassSamsungTips? = null
     private var transparency: ContentObserver? = null
@@ -92,34 +95,44 @@ internal class GlassSystemSurfaces(
         .getOrNull() else null
 
     init {
-        check(catalog.isNotEmpty()) { "No SystemUI glass anchors resolved" }
+        try {
+            install()
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
+
+    private fun viewId(name: String, packageName: String = app.packageName) =
+        app.resources.getIdentifier(name, "id", packageName)
+
+    private fun install() {
+        check(catalog.isNotEmpty() || nowBarRootId != 0) { "No SystemUI glass anchors resolved" }
         val inflate = LayoutInflater::class.java.getMethod(
             "inflate", Int::class.javaPrimitiveType, ViewGroup::class.java, Boolean::class.javaPrimitiveType,
         )
         val show = Dialog::class.java.getMethod("show")
-        val layouts = ModernHook.aroundMethod(inflate) { chain ->
-            val spec = catalog[chain.args[0] as Int] ?: return@aroundMethod chain.proceed()
+        hooks += ModernHook.aroundMethod(inflate) { chain ->
+            val spec = catalog[chain.args[0] as Int]
+            if (retired || (spec == null && nowBarRootId == 0)) return@aroundMethod chain.proceed()
             val parent = chain.args[1] as? ViewGroup
             val before = parent?.childCount ?: 0
             val result = chain.proceed()
-            safely(spec.name) {
+            safely(spec?.name ?: GlassSystemCatalog.NOW_BAR_CARD) {
                 if (parent != null && result === parent) {
-                    for (index in before until parent.childCount) observe(parent.getChildAt(index), spec)
+                    // 合成レイアウトでは追加された部分だけを探し、既存のシェードを再走査しない。
+                    if (nowBarRootId != 0 && parent.id == nowBarRootId) observe(parent, GlassSystemCatalog.nowBarCard)
+                    for (index in before until parent.childCount) observeInflated(parent.getChildAt(index), spec)
                 } else if (result is View) {
-                    observe(result, spec)
+                    observeInflated(result, spec)
                 }
             }
             result
         }
-        try {
-            ModernHook.aroundMethod(show) { chain ->
-                val result = chain.proceed()
-                safely("dialog") { observeWindow((chain.thisObject as Dialog).window) }
-                result
-            }
-        } catch (error: Throwable) {
-            layouts.unhook()
-            throw error
+        hooks += ModernHook.aroundMethod(show) { chain ->
+            val result = chain.proceed()
+            safely("dialog") { observeWindow((chain.thisObject as Dialog).window) }
+            result
         }
         installNativePopups()
         installPopup(SAMSUNG_TOOLTIP) {
@@ -160,6 +173,10 @@ internal class GlassSystemSurfaces(
             val pair = item as? Array<*> ?: continue
             val view = (pair.getOrNull(0) as? WeakReference<*>)?.get() as? View ?: continue
             val name = pair.getOrNull(1) as? String ?: continue
+            if (name == GlassSystemCatalog.NOW_BAR_CARD) {
+                observeNowBar(view)
+                continue
+            }
             (known[name] ?: GlassSystemCatalog.popupSurface(name))?.let { observe(view, it) }
         }
         for (item in (state.getOrNull(1) as? Array<*>).orEmpty()) {
@@ -169,7 +186,10 @@ internal class GlassSystemSurfaces(
     }
 
     fun close() {
+        if (retired) return
         retired = true
+        hooks.releaseHooks()
+        main.removeCallbacksAndMessages(this)
         transparency?.let { runCatching { app.contentResolver.unregisterContentObserver(it) } }
         transparency = null
         runCatching { tips?.close() }
@@ -187,6 +207,7 @@ internal class GlassSystemSurfaces(
         windows.clear()
         refracting.clear()
         notificationPlates.clear()
+        nowBarCards.clear()
     }
 
     fun refresh() {
@@ -220,7 +241,7 @@ internal class GlassSystemSurfaces(
         val cardCorner = owner.getField("mCornerRadius")
         val dotCorner = owner.getField("mNewDotRadius")
         val draw = owner.getDeclaredMethod("onDraw", Canvas::class.java)
-        ModernHook.aroundMethod(draw) { chain ->
+        hooks += ModernHook.aroundMethod(draw) { chain ->
             val view = chain.thisObject as View
             val canvas = chain.args[0] as Canvas
             val level = strength()
@@ -265,7 +286,7 @@ internal class GlassSystemSurfaces(
                     .asSubclass(ListPopupWindow::class.java)
                 val show = type.getDeclaredMethod("show")
                 val quickEditor = name == "quick_panel_edit_popup"
-                ModernHook.aroundMethod(show) { chain ->
+                hooks += ModernHook.aroundMethod(show) { chain ->
                     val result = chain.proceed()
                     safely(name) {
                         val popup = chain.thisObject as ListPopupWindow
@@ -282,7 +303,7 @@ internal class GlassSystemSurfaces(
             val tooltip = DexSymbols.findClass("com.android.systemui.qs.buttons.QSTooltipWindow", false, app.classLoader)
             val window = tooltip.getDeclaredField("mTipWindow").apply { isAccessible = true }
             val show = tooltip.getDeclaredMethod("showToolTip", View::class.java, java.lang.Integer.TYPE)
-            ModernHook.aroundMethod(show) { chain ->
+            hooks += ModernHook.aroundMethod(show) { chain ->
                 val result = chain.proceed()
                 safely(GlassSystemCatalog.QS_TOOLTIP) {
                     val popup = window.get(chain.thisObject) as? PopupWindow ?: return@safely
@@ -324,7 +345,7 @@ internal class GlassSystemSurfaces(
         val clipTop = type.getDeclaredField("mClipTopAmount").apply { isAccessible = true }
         val clipBottom = type.getDeclaredField("mClipBottomAmount").apply { isAccessible = true }
         val bounds = Rect()
-        ModernHook.aroundMethod(draw) { chain ->
+        hooks += ModernHook.aroundMethod(draw) { chain ->
             val result = chain.proceed()
             if (!main.looper.isCurrentThread) return@aroundMethod result
             val view = chain.thisObject as ViewGroup
@@ -365,7 +386,7 @@ internal class GlassSystemSurfaces(
             chain.proceed()
         }
         try {
-            ModernHook.aroundMethod(child) { chain ->
+            val childHook = ModernHook.aroundMethod(child) { chain ->
                 if (!main.looper.isCurrentThread || refracting.isEmpty()) return@aroundMethod chain.proceed()
                 val group = chain.thisObject as ViewGroup
                 val plate = refracting[group]
@@ -378,6 +399,8 @@ internal class GlassSystemSurfaces(
                 }
                 result
             }
+            hooks += groupHook
+            hooks += childHook
         } catch (error: Throwable) {
             groupHook.unhook()
             throw error
@@ -398,10 +421,21 @@ internal class GlassSystemSurfaces(
         }
     }
 
+    private fun observeInflated(view: View, spec: GlassSystemCatalog.Surface?) {
+        observeNowBar(view)
+        if (spec != null) observe(view, spec)
+    }
+
+    private fun observeNowBar(root: View) {
+        if (nowBarRootId == 0 || root !is ViewGroup) return
+        val container = root.findViewById<View>(nowBarRootId) as? ViewGroup ?: return
+        observe(container, GlassSystemCatalog.nowBarCard)
+    }
+
     private fun observe(view: View, spec: GlassSystemCatalog.Surface) {
         if (retired) return
         if (Looper.myLooper() != main.looper) {
-            main.post { safely(spec.name) { observe(view, spec) } }
+            main.postDelayed({ safely(spec.name) { observe(view, spec) } }, this, 0L)
             return
         }
         if (scopes.containsKey(view)) return
@@ -415,7 +449,7 @@ internal class GlassSystemSurfaces(
     private fun observeWindow(window: Window?) {
         if (retired) return
         if (Looper.myLooper() != main.looper) {
-            main.post { safely("dialog") { observeWindow(window) } }
+            main.postDelayed({ safely("dialog") { observeWindow(window) } }, this, 0L)
             return
         }
         val decor = window?.peekDecorView() ?: return
@@ -436,6 +470,7 @@ internal class GlassSystemSurfaces(
         val global = type.getMethod("getInstance").invoke(null)
         val roots = type.getMethod("getWindowViews").invoke(global) as? List<*> ?: return@safely
         for (root in roots.filterIsInstance<View>()) {
+            observeNowBar(root)
             for (name in EXISTING_CHIPS) {
                 val spec = known[name] ?: continue
                 val id = spec.targets.single().id
@@ -443,7 +478,7 @@ internal class GlassSystemSurfaces(
             }
             if (root.javaClass.name != SHADE_ROOT) continue
             fun find(name: String): View? {
-                val id = app.resources.getIdentifier(name, "id", app.packageName)
+                val id = viewId(name)
                 return if (id == 0) null else root.findViewById(id)
             }
             for ((layout, id) in EXISTING_LOCKSCREEN) {
@@ -453,7 +488,7 @@ internal class GlassSystemSurfaces(
             // 折りたたみ・展開・ミラーには同じ ID のバーが複数ある。再接続時だけ全件を拾う。
             val plates = EXISTING_PANEL_PLATES.mapNotNull { (layout, name) ->
                 val spec = known[layout] ?: return@mapNotNull null
-                val id = app.resources.getIdentifier(name, "id", app.packageName)
+                val id = viewId(name)
                 if (id != 0) id to spec else null
             }.toMap()
             fun visit(view: View) {
@@ -502,6 +537,7 @@ internal class GlassSystemSurfaces(
         private val isPipMenu = spec.name == "pip_menu" || spec.name == "sem_pip_menu"
         private val isQuickBar = isQuickBarLayout(spec.name)
         private val isBrightness = spec.name == GlassSystemCatalog.BRIGHTNESS
+        private val nowBarTargets = if (spec.name == GlassSystemCatalog.NOW_BAR_CARD) ArrayList<View>() else null
         private var pill: QuickPill? = null
         private val watchPanel = isQuickBar || spec.name in EXISTING_PANEL_PLATES
         private var pipProgress: GlassPipProgress? = null
@@ -510,6 +546,13 @@ internal class GlassSystemSurfaces(
         private var checkedPipUnlock = false
 
         override fun onViewAttachedToWindow(view: View) {
+            if (retired) return
+            if (nowBarTargets != null) {
+                if (panelObserver != null) return
+                // サイズを変えずに枠や角丸だけを更新するため、描画直前にカードを同期する。
+                panelObserver = view.viewTreeObserver.also { it.addOnPreDrawListener(this) }
+                return
+            }
             resolvePill(view.rootView)
             if (spec.notificationControls == GlassSystemCatalog.NotificationControls.PLATE) notificationPlates[view] = Unit
             view.addOnLayoutChangeListener(this)
@@ -543,10 +586,10 @@ internal class GlassSystemSurfaces(
             firstDraw?.removeListener()
             firstDraw = null
             if (spec.notificationControls == GlassSystemCatalog.NotificationControls.PLATE) notificationPlates.remove(view)
-            view.removeOnLayoutChangeListener(this)
+            if (nowBarTargets == null) view.removeOnLayoutChangeListener(this)
             panelObserver?.takeIf { it.isAlive }?.let { observer ->
-                observer.removeOnGlobalLayoutListener(this)
-                if (isPipMenu || watchPanel) observer.removeOnPreDrawListener(this)
+                if (nowBarTargets == null) observer.removeOnGlobalLayoutListener(this)
+                if (isPipMenu || watchPanel || nowBarTargets != null) observer.removeOnPreDrawListener(this)
             }
             panelObserver = null
             panelStrength = -1
@@ -558,8 +601,13 @@ internal class GlassSystemSurfaces(
         }
 
         override fun onPreDraw(): Boolean {
+            if (retired || panelObserver == null) return true
+            if (nowBarTargets != null) {
+                refresh()
+                return true
+            }
             if (watchPanel) onGlobalLayout()
-            if (isPipMenu && !retired) {
+            if (isPipMenu) {
                 val root = view.get()
                 if (pipProgress == null && pipProgressAttempts < MAX_PIP_PROGRESS_ATTEMPTS && root != null &&
                     visibleStrength(root) > 0
@@ -644,6 +692,11 @@ internal class GlassSystemSurfaces(
                 refreshUnlock()
             }
             val level = visibleStrength(root)
+            if (nowBarTargets != null) {
+                if (level > 0) refreshNowBar(root, level, nowBarTargets)
+                else if (effects.isNotEmpty()) restore()
+                return@safely
+            }
             panelStrength = level
             if (spec.notificationControls != null) {
                 if (spec.notificationControls == GlassSystemCatalog.NotificationControls.PLATE) root.invalidate()
@@ -679,11 +732,27 @@ internal class GlassSystemSurfaces(
             effects.snapshotKeys().filterNot(kept::contains).forEach { release(it) }
         }
 
+        private fun refreshNowBar(root: View, level: Int, targets: MutableList<View>) {
+            try {
+                nowBarCards.collect(root, targets)
+                // 先に古い枠を外す。対象が変わらないフレームでは一覧のコピーも不要。
+                if (effects.size != targets.size || targets.any { it !in effects }) {
+                    effects.snapshotKeys().forEach { if (it !in targets) release(it) }
+                }
+                for (target in targets) {
+                    // プラグインが管理する透明な枠と背景の不透明度は維持する。
+                    if (!apply(target, level, 28, keepFill = true) && target in effects) release(target)
+                }
+            } finally {
+                targets.clear()
+            }
+        }
+
         private fun apply(
             target: View,
             level: Int,
             corner: Int,
-            kept: MutableSet<View>,
+            kept: MutableSet<View>? = null,
             keepFill: Boolean = false,
             powerActionIcon: Boolean = false,
             shadeBackdrop: Boolean = false,
@@ -706,8 +775,10 @@ internal class GlassSystemSurfaces(
             if (shadeBackdrop && canUseShadeBackdrop && (target is ViewGroup || pill != null)) {
                 refracting[target] = Refraction(spec.name, effect, spec.name in MEDIA_LAYOUTS)
             }
-            kept += target
-            if (target !== view.get() && owners[target] !== this) target.addOnLayoutChangeListener(this)
+            kept?.add(target)
+            if (nowBarTargets == null && target !== view.get() && owners[target] !== this) {
+                target.addOnLayoutChangeListener(this)
+            }
             owners[target] = this
             return true
         }
@@ -720,7 +791,7 @@ internal class GlassSystemSurfaces(
         private fun release(target: View) {
             pipControls?.detach(target)
             effects.remove(target)?.restore(target)
-            if (target !== view.get()) target.removeOnLayoutChangeListener(this)
+            if (nowBarTargets == null && target !== view.get()) target.removeOnLayoutChangeListener(this)
             refracting.remove(target)
             if (owners[target] === this) owners.remove(target)
         }

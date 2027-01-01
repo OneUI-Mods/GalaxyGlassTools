@@ -25,6 +25,16 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+/** 輪郭から角丸が取れない場合は、個別指定を優先して背景の角丸を復元する。 */
+internal fun resolveGradientRadii(corners: FloatArray?, cornerRadius: Float, radii: FloatArray): Boolean {
+    when {
+        corners != null && corners.size >= radii.size -> corners.copyInto(radii, endIndex = radii.size)
+        cornerRadius > 0f -> radii.fill(cornerRadius)
+        else -> return false
+    }
+    return true
+}
+
 /** SystemUI が着色やキャストを行う Drawable を維持したまま標準プレートを調整する。 */
 @RequiresApi(33)
 internal class GlassSystemSurfaceEffect(
@@ -257,11 +267,9 @@ internal class GlassSystemSurfaceEffect(
                 is InsetDrawable -> stock.drawable as? GradientDrawable
                 else -> null
             }
-            val corners = gradient?.cornerRadii
-            if (corners != null && corners.size >= radii.size) {
+            if (gradient != null && resolveGradientRadii(gradient.cornerRadii, gradient.cornerRadius, radii)) {
                 shape.set(gradient.bounds)
                 if (shape.isEmpty) shape.set(0, 0, view.width, view.height)
-                corners.copyInto(radii, endIndex = radii.size)
                 nativeOutline = true
                 return true
             }
