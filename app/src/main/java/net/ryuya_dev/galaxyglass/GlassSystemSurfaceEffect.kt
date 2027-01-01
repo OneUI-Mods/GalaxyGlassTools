@@ -25,6 +25,29 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+/** 背景の境界が現在のビュー全体に一致するかを判定する。 */
+internal fun isBackgroundBoundsSynced(
+    left: Int, top: Int, right: Int, bottom: Int, viewWidth: Int, viewHeight: Int,
+): Boolean = left == 0 && top == 0 && right == viewWidth && bottom == viewHeight
+
+internal fun isBackgroundBoundsSynced(bounds: Rect, viewWidth: Int, viewHeight: Int): Boolean =
+    isBackgroundBoundsSynced(bounds.left, bounds.top, bounds.right, bounds.bottom, viewWidth, viewHeight)
+
+/** レイアウト直後は前回の境界が残るため、背景の描画後に限り独自の部分矩形も認める。 */
+internal fun shouldTrustBackgroundOutlineBounds(
+    left: Int, top: Int, right: Int, bottom: Int, viewWidth: Int, viewHeight: Int, duringDraw: Boolean,
+): Boolean = if (duringDraw) {
+    left < right && top < bottom
+} else {
+    isBackgroundBoundsSynced(left, top, right, bottom, viewWidth, viewHeight)
+}
+
+internal fun shouldTrustBackgroundOutlineBounds(
+    stockBounds: Rect, viewWidth: Int, viewHeight: Int, duringDraw: Boolean,
+): Boolean = shouldTrustBackgroundOutlineBounds(
+    stockBounds.left, stockBounds.top, stockBounds.right, stockBounds.bottom, viewWidth, viewHeight, duringDraw,
+)
+
 /** 輪郭から角丸が取れない場合は、個別指定を優先して背景の角丸を復元する。 */
 internal fun resolveGradientRadii(corners: FloatArray?, cornerRadius: Float, radii: FloatArray): Boolean {
     when {
@@ -55,6 +78,15 @@ internal class GlassSystemSurfaceEffect(
     private val layer = Plate()
     private val stockAlpha = StockFillAlpha()
     private var placement: Placement? = null
+    private val isRegularOverlay: Boolean
+        get() = placement == Placement.OVERLAY && pill == null && !powerActionIcon && !pipButton
+    private var hostView: WeakReference<View>? = null
+    private var resolvedStock: WeakReference<Drawable>? = null
+    private val resolvedStockBounds = Rect()
+    private var resolvedViewWidth = 0
+    private var resolvedViewHeight = 0
+    private var lastFallbackDp = 0
+    private var needsDrawSync = false
     private var nativeOutline = false
     private var appliedTint = material.tint
     private var pipPressed = false
@@ -118,7 +150,58 @@ internal class GlassSystemSurfaceEffect(
                 stockAlpha.update(stock, strength, .42f)
             } else stockAlpha.restore()
         }
+        if (isRegularOverlay) {
+            if (hostView?.get() !== view) hostView = WeakReference(view)
+            lastFallbackDp = fallbackDp
+            recordShapeSource(view, stock)
+            needsDrawSync = stock != null && !isBackgroundBoundsSynced(resolvedStockBounds, view.width, view.height)
+        } else if (hostView != null) {
+            clearDrawSync()
+        }
         if (appearanceChanged) layer.invalidateSelf()
+        return true
+    }
+
+    private fun recordShapeSource(view: View, stock: Drawable?) {
+        resolvedViewWidth = view.width
+        resolvedViewHeight = view.height
+        if (stock == null) {
+            resolvedStock = null
+            resolvedStockBounds.setEmpty()
+        } else {
+            if (resolvedStock?.get() !== stock) resolvedStock = WeakReference(stock)
+            resolvedStockBounds.set(stock.bounds)
+        }
+    }
+
+    private fun clearDrawSync() {
+        hostView = null
+        resolvedStock = null
+        resolvedStockBounds.setEmpty()
+        resolvedViewWidth = 0
+        resolvedViewHeight = 0
+        lastFallbackDp = 0
+        needsDrawSync = false
+    }
+
+    /** ビューが背景を描いた後、仮の形状を使った場合や背景・サイズが変わった場合だけ輪郭を取り直す。 */
+    private fun syncShapeForDraw(): Boolean {
+        if (!isRegularOverlay) return true
+        val host = hostView?.get() ?: return true
+        if (host.width <= 0 || host.height <= 0 || !host.isShown) return false
+        val stock = host.background?.takeUnless { it === layer }
+        val boundsChanged = if (stock == null) !resolvedStockBounds.isEmpty else stock.bounds != resolvedStockBounds
+        if (!needsDrawSync && resolvedStock?.get() === stock && !boundsChanged &&
+            host.width == resolvedViewWidth && host.height == resolvedViewHeight) return true
+
+        if (!resolveShape(host, stock, host.resources.displayMetrics.density * lastFallbackDp, duringDraw = true)) {
+            needsDrawSync = true
+            return false
+        }
+        layer.setBounds(shape)
+        radii.copyInto(layer.radii)
+        recordShapeSource(host, stock)
+        needsDrawSync = false
         return true
     }
 
@@ -251,13 +334,16 @@ internal class GlassSystemSurfaceEffect(
     private fun Rect.containsIn(view: View): Boolean =
         left >= 0 && top >= 0 && right <= view.width && bottom <= view.height
 
-    private fun resolveShape(view: View, stock: Drawable?, fallbackRadius: Float): Boolean {
+    private fun resolveShape(view: View, stock: Drawable?, fallbackRadius: Float, duringDraw: Boolean = false): Boolean {
         nativeOutline = false
         if (stock is ColorDrawable && stock.color ushr 24 == 0 && fallbackRadius <= 0f) return false
         if (stock != null) {
+            val trustBounds = shouldTrustBackgroundOutlineBounds(stock.bounds, view.width, view.height, duringDraw)
             outline.setEmpty()
             stock.getOutline(outline)
             if (outline.getRect(shape) && !shape.isEmpty && outline.radius > 0f) {
+                // 背景のサイズが未更新でも角丸は活かし、境界だけはビュー全体で仮置きする。
+                if (!trustBounds || !shape.containsIn(view)) shape.set(0, 0, view.width, view.height)
                 radii.fill(outline.radius)
                 nativeOutline = true
                 return true
@@ -268,8 +354,9 @@ internal class GlassSystemSurfaceEffect(
                 else -> null
             }
             if (gradient != null && resolveGradientRadii(gradient.cornerRadii, gradient.cornerRadius, radii)) {
-                shape.set(gradient.bounds)
-                if (shape.isEmpty) shape.set(0, 0, view.width, view.height)
+                val bounds = gradient.bounds
+                if (trustBounds && !bounds.isEmpty && bounds.containsIn(view)) shape.set(bounds)
+                else shape.set(0, 0, view.width, view.height)
                 nativeOutline = true
                 return true
             }
@@ -348,6 +435,7 @@ internal class GlassSystemSurfaceEffect(
         if (placement == Placement.OVERLAY) view.overlay.remove(layer)
         if (placement == Placement.BACKGROUND && view.background === layer) setBackgroundPreservingPadding(view, null)
         placement = null
+        clearDrawSync()
         stockAlpha.restore()
         if (pill != null) (view.parent as? View)?.invalidate()
     }
@@ -377,6 +465,7 @@ internal class GlassSystemSurfaceEffect(
         override fun draw(canvas: Canvas) {
             // 描画直前に背景が差し替わった場合も、旧プレートの縁を重ねない。
             if (placement == null || quickBar?.get()?.let { GlassLegacyQuickTiles.ownsActiveBackground(it) } == true) return
+            if (!syncShapeForDraw()) return
             material.drawSurface(canvas, bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(),
                 bounds.bottom.toFloat(), radii, strength, dark, fill = fill, rim = true,
                 profile = when {

@@ -7,6 +7,35 @@ import org.junit.Test
 
 class GlassSystemSurfaceEffectTest {
     @Test
+    fun syncedBackgroundMustMatchAllFourViewEdges() {
+        assertTrue(isBackgroundBoundsSynced(0, 0, 360, 200, 360, 200))
+        assertFalse(isBackgroundBoundsSynced(1, 0, 360, 200, 360, 200))
+        assertFalse(isBackgroundBoundsSynced(0, 1, 360, 200, 360, 200))
+        assertFalse(isBackgroundBoundsSynced(0, 0, 320, 200, 360, 200))
+        assertFalse(isBackgroundBoundsSynced(0, 0, 360, 100, 360, 200))
+        assertFalse(isBackgroundBoundsSynced(0, 0, 0, 0, 360, 200))
+    }
+
+    @Test
+    fun layoutTrustsOnlyTheCurrentFullBackgroundAfterRowCountChanges() {
+        assertTrue(shouldTrustBackgroundOutlineBounds(0, 0, 360, 200, 360, 200, duringDraw = false))
+        assertFalse(shouldTrustBackgroundOutlineBounds(0, 0, 360, 100, 360, 200, duringDraw = false))
+        assertFalse(shouldTrustBackgroundOutlineBounds(0, 0, 360, 200, 360, 100, duringDraw = false))
+        assertFalse(shouldTrustBackgroundOutlineBounds(0, 0, 0, 0, 360, 200, duringDraw = false))
+        assertFalse(shouldTrustBackgroundOutlineBounds(8, 4, 352, 196, 360, 200, duringDraw = false))
+    }
+
+    @Test
+    fun drawTrustsFullAndInsetBackgroundsButRejectsEmptyBounds() {
+        assertTrue(shouldTrustBackgroundOutlineBounds(0, 0, 360, 200, 360, 200, duringDraw = true))
+        assertTrue(shouldTrustBackgroundOutlineBounds(8, 4, 352, 196, 360, 200, duringDraw = true))
+        assertFalse(shouldTrustBackgroundOutlineBounds(0, 0, 0, 0, 360, 200, duringDraw = true))
+        assertFalse(shouldTrustBackgroundOutlineBounds(8, 4, 8, 196, 360, 200, duringDraw = true))
+        assertFalse(shouldTrustBackgroundOutlineBounds(8, 4, 352, 4, 360, 200, duringDraw = true))
+        assertFalse(shouldTrustBackgroundOutlineBounds(8, 4, 352, 2, 360, 200, duringDraw = true))
+    }
+
+    @Test
     fun singleRadiusTracksExpansionAndCollapseWithoutAUsableOutline() {
         val radii = FloatArray(8)
         for (radius in listOf(72f, 18.5f, 72f)) {
