@@ -86,7 +86,7 @@ internal class GlassLegacyQuickTiles(
         handles += ModernHook.aroundMethod(method) { chain ->
             val result = chain.proceed()
             if (retired) return@aroundMethod result
-            val view = chain.args[0] as? View ?: return@aroundMethod result
+            val view = chain.getArg(0) as? View ?: return@aroundMethod result
             updateView(view, action)
             result
         }

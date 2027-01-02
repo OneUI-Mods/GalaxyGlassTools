@@ -37,6 +37,7 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.annotation.RequiresApi
+import androidx.collection.SparseArrayCompat
 import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
@@ -308,7 +309,7 @@ internal class GlassLauncherControls(
             val host = drawable.callback as? View ?: return@aroundMethod chain.proceed()
             if (!list.isInstance(host) || isWidgetContent(host)) return@aroundMethod chain.proceed()
             val strength = visibleStrength(host, Role.WIDGET_PICKER)
-            val canvas = chain.args[0] as Canvas
+            val canvas = chain.getArg(0) as Canvas
             if (strength <= 0 || !canvas.isHardwareAccelerated) return@aroundMethod chain.proceed()
             val stock = fill.get(drawable) as? Drawable ?: return@aroundMethod chain.proceed()
             val alpha = stock.alpha
@@ -429,12 +430,12 @@ internal class GlassLauncherControls(
             "inflate", Int::class.javaPrimitiveType, ViewGroup::class.java, Boolean::class.javaPrimitiveType,
         )
         ModernHook.aroundMethod(inflate) { chain ->
-            val layout = chain.args[0] as Int
+            val layout = chain.getArg(0) as Int
             val plates = nativePlates[layout]
             if (plates == null && layout !in layouts) return@aroundMethod chain.proceed()
             val inflater = chain.thisObject as LayoutInflater
             if (!ownsResource(inflater.context.resources, layout)) return@aroundMethod chain.proceed()
-            val parent = chain.args[1] as? ViewGroup
+            val parent = chain.getArg(1) as? ViewGroup
             val firstChild = parent?.childCount ?: 0
             val result = chain.proceed()
             safely {
@@ -480,7 +481,7 @@ internal class GlassLauncherControls(
 
     private fun hookFinderPlates(loader: ClassLoader) {
         // Finder が取得した描画オブジェクトだけを追跡し、ほかの背景に影響させない。
-        val plateResources = buildMap {
+        val plateResources = SparseArrayCompat<Role>().apply {
             for ((name, role) in listOf("search_card_background" to Role.FINDER_CARD,
                 "search_card_chip_background" to Role.FINDER_CHIP)) {
                 for (suffix in listOf("", "_light", "_medium", "_dark")) {
@@ -489,7 +490,7 @@ internal class GlassLauncherControls(
                 }
             }
         }
-        check(plateResources.isNotEmpty())
+        check(plateResources.size() != 0)
         val pending = WeakHashMap<Drawable, Role>()
         val main = Looper.getMainLooper()
         val load = Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType, Resources.Theme::class.java)
@@ -505,7 +506,7 @@ internal class GlassLauncherControls(
         }
         val capture = ModernHook.aroundMethod(load) { chain ->
             val result = chain.proceed()
-            val resourceId = chain.args[0] as Int
+            val resourceId = chain.getArg(0) as Int
             val role = plateResources[resourceId]
             if (role != null && main.isCurrentThread && result is Drawable &&
                 ownsResource(chain.thisObject as Resources, resourceId)) pending[result] = role
@@ -514,15 +515,19 @@ internal class GlassLauncherControls(
         try {
             ModernHook.aroundMethod(assign) { chain ->
                 val result = chain.proceed()
-                val stock = chain.args[0] as? Drawable
-                if (stock != null && main.isCurrentThread) {
-                    val view = chain.thisObject as View
-                    val nativeInput = finderBackgroundId != 0 && view.id == finderBackgroundId &&
-                        ownsResource(view.resources, view.id) &&
-                        (stock is ColorDrawable || stock is GradientDrawable || stock is InsetDrawable)
-                    val role = if (nativeInput) Role.FINDER_INPUT else pending[stock]
-                    if (role != null) safely { refresh(view, role) }
+                if (!main.isCurrentThread) return@aroundMethod result
+                val view = chain.thisObject as View
+                val nativeInput = finderBackgroundId != 0 && view.id == finderBackgroundId
+                val hasPending = pending.isNotEmpty()
+                if (!nativeInput && !hasPending) return@aroundMethod result
+                val stock = chain.getArg(0) as? Drawable ?: return@aroundMethod result
+                val role = when {
+                    nativeInput && ownsResource(view.resources, view.id) &&
+                        (stock is ColorDrawable || stock is GradientDrawable || stock is InsetDrawable) -> Role.FINDER_INPUT
+                    hasPending -> pending[stock]
+                    else -> null
                 }
+                if (role != null) safely { refresh(view, role) }
                 result
             }
         } catch (error: Throwable) {
@@ -678,14 +683,15 @@ internal class GlassLauncherControls(
 
     private fun watchOptionScreen(view: ViewGroup, popupType: Class<out ViewGroup>) {
         if (view in optionScreens) return
-        val screen = QuickOptionScreen(view, popupType.name)
+        val screen = QuickOptionScreen(view, popupType)
         optionScreens[view] = screen
         view.addOnAttachStateChangeListener(screen)
         if (view.isAttachedToWindow) screen.onViewAttachedToWindow(view)
     }
 
-    private inner class QuickOptionScreen(host: ViewGroup, private val popupName: String) :
+    private inner class QuickOptionScreen(host: ViewGroup, private val popupType: Class<out ViewGroup>) :
         View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+        private val popupName = popupType.name
         private val screen = WeakReference(host)
         private var observer: ViewTreeObserver? = null
         private var lastPopup = WeakReference<View>(null)
@@ -711,7 +717,9 @@ internal class GlassLauncherControls(
             // 画面内のメニューは表示中の画面の直下に配置される。
             for (index in host.childCount - 1 downTo 0) {
                 val child = host.getChildAt(index)
-                if (child.javaClass.name != popupName) continue
+                if (child !is ViewGroup) continue
+                val childClass = child.javaClass
+                if (childClass !== popupType && childClass.name != popupName) continue
                 if (lastPopup.get() === child) return
                 lastPopup = WeakReference(child)
                 // ホームの種類ごとに同名のクラスが読み込まれるため、実際のポップアップから解決する。

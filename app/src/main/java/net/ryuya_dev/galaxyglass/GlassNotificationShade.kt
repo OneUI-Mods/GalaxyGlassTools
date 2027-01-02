@@ -9,7 +9,7 @@ import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
-/** Adds light to the shade's own backdrop, below the header and notification stack. */
+/** ヘッダーや通知一覧より下にあるシェード自身の背景に光を加える。 */
 internal class GlassNotificationShade(
     loader: ClassLoader,
     private val level: () -> Int,
@@ -22,9 +22,8 @@ internal class GlassNotificationShade(
 ) {
     private var panel = WeakReference<View>(null)
     private var controller = WeakReference<Any>(null)
-    private data class EdgeKey(val height: Int, val night: Boolean)
-
-    private var edgeKey: EdgeKey? = null
+    private var edgeHeight = -1
+    private var edgeNight = false
     private var edgeDepth = 0f
     private var reported = false
     private var reportedHandoff = false
@@ -80,14 +79,14 @@ internal class GlassNotificationShade(
                 if (strength <= 0 && !observe) return@aroundMethod chain.proceed()
                 val view = chain.thisObject as View
                 val owner = controller.get()
-                val canvas = chain.args[0] as Canvas
+                val canvas = chain.getArg(0) as Canvas
                 if (!canvas.isHardwareAccelerated || owner == null || panel.get() !== view ||
                     view.width <= 0 || view.height <= 0 || barState.getInt(owner) != 0) {
                     return@aroundMethod chain.proceed()
                 }
                 val shade = expansion.getFloat(owner).coerceIn(0f, 1f)
-                // On a cold start the layout, window, or unlock state may still be unavailable
-                // when the controller announces expansion. Reconcile once the panel can draw.
+                // 起動直後の展開通知では、レイアウトやウィンドウ、ロック解除状態が未確定の場合がある。
+                // パネルの描画が可能になった時点で同期する。
                 if (shade > 0f && observe) onExpansion(view, true)
                 if (strength <= 0) return@aroundMethod chain.proceed()
                 val split = splitField.get(owner)
@@ -133,10 +132,11 @@ internal class GlassNotificationShade(
 
     private fun drawBackdrop(canvas: Canvas, view: View, strength: Int, expansion: Float, share: Float) {
         val night = dark()
-        val key = EdgeKey(view.height, night)
-        if (edgeKey != key) {
-            edgeKey = key
-            edgeDepth = (view.height * 0.21f).coerceAtMost(144f * density)
+        val height = view.height
+        if (edgeHeight != height || edgeNight != night) {
+            edgeHeight = height
+            edgeNight = night
+            edgeDepth = (height * 0.21f).coerceAtMost(144f * density)
             edgePaint.shader = LinearGradient(
                 0f, 0f, 0f, edgeDepth,
                 if (night) intArrayOf(0x8c161a20.toInt(), 0x29161a20, 0x00161a20)
@@ -150,8 +150,8 @@ internal class GlassNotificationShade(
         bodyPaint.alpha = (28f * tintFactor() * expansion * intensity).roundToInt()
         canvas.drawRect(0f, 0f, width, view.height.toFloat(), bodyPaint)
 
-        // CoverSheet brings in the edge effect over the first quarter of an unscaled pull.
-        // Keep Samsung's native blur and apply this timing to the glass lighting only.
+        // CoverSheet と同じく、補正前の引き下げ量の最初の 4 分の 1 で縁の光を出す。
+        // Samsung 標準のぼかしを維持し、このタイミングはガラスの照明だけに適用する。
         edgePaint.alpha = (255f * (4f * expansion).coerceAtMost(1f) * intensity).roundToInt()
         canvas.drawRect(0f, 0f, width, edgeDepth, edgePaint)
     }

@@ -799,7 +799,7 @@ internal class GlassDockStream private constructor(
                             main.removeCallbacks(startTimeout)
                             refractionFade = ValueAnimator.ofFloat(0f, 1f).apply {
                                 duration = 100L
-                                interpolator = DecelerateInterpolator()
+                                interpolator = TRANSITION_INTERPOLATOR
                                 addUpdateListener {
                                     shape = shape.copy(edgeMix = it.animatedValue as Float)
                                     requestStyle()
@@ -868,6 +868,7 @@ internal class GlassDockStream private constructor(
     }
 
     companion object {
+        private val TRANSITION_INTERPOLATOR by lazy { DecelerateInterpolator() }
         private const val MOTION_MS = 160L
         private const val TRANSITION_MS = 400L
         private const val WINDOW_RELEASE_DELAY_MS = 350L

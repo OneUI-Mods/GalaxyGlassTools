@@ -14,7 +14,7 @@ internal object GlassHookDispatch {
 
     fun stop(save: () -> Unit): Boolean = gate.tryRetire(save)
 
-    fun drawOrStock(stock: () -> Any?, draw: () -> Any?): Any? = gate.runOrBypass(stock, draw)
+    inline fun drawOrStock(stock: () -> Any?, draw: () -> Any?): Any? = gate.runOrBypass(stock, draw)
 
     inline fun invoke(chain: Chain, action: () -> Any?): Any? = gate.invoke(chain, action)
 }

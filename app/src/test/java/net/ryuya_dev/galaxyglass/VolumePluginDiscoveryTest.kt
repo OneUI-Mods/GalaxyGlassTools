@@ -183,9 +183,10 @@ class VolumePluginDiscoveryTest {
                 val chain = mock(Chain::class.java)
                 // フォールバックで取得した Context だけが回収されてもフックを二重に登録しない。
                 (discovery.stateForReload()[0] as WeakReference<*>).clear()
-                whenever(chain.args).thenReturn(listOf(replacement, pluginLoader))
+                whenever(chain.getArg(0)).thenReturn(replacement)
+                whenever(chain.getArg(1)).thenReturn(pluginLoader)
                 hook.run(chain)
-                whenever(chain.args).thenReturn(listOf(replacement, hostLoader))
+                whenever(chain.getArg(1)).thenReturn(hostLoader)
                 repeat(2) { hook.run(chain) }
                 assertEquals(listOf(context to pluginLoader, replacement to hostLoader), received)
             }

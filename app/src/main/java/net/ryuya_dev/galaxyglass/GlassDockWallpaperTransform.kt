@@ -137,12 +137,11 @@ internal class GlassDockWallpaperMonitor(
         )
         check(scaleMethod.returnType == Void.TYPE)
         // OneUIHomeTweaks が元の処理を置き換える前に引数を読み、呼び出しはそのまま渡す。
-        hooks += ModernHook.hookMethod(scaleMethod, object : ModernHook.Callback() {
-            override fun beforeHookedMethod(param: ModernHook.Param) {
-                val scale = param.args[1] as? Float ?: return
-                dispatch { onScale(scale) }
-            }
-        }, priority = OBSERVER_PRIORITY)
+        hooks += ModernHook.aroundMethod(scaleMethod, priority = OBSERVER_PRIORITY) { chain ->
+            val scale = chain.getArg(1) as? Float
+            if (scale != null) dispatch { onScale(scale) }
+            chain.proceed()
+        }
 
         // 開閉の反転時も古いアニメーターの終了通知が届くため、リーシュの破棄を直接観測する。
         runCatching {
@@ -154,8 +153,8 @@ internal class GlassDockWallpaperMonitor(
         }
         runCatching {
             val isOpen = animator.getDeclaredField("isOpen").apply { isAccessible = true }
-            observeAfter(animator.getDeclaredMethod("end")) { param ->
-                if (runCatching { isOpen.getBoolean(param.thisObject) }.getOrNull() == false) {
+            observeAfter(animator.getDeclaredMethod("end")) { target ->
+                if (runCatching { isOpen.getBoolean(target) }.getOrNull() == false) {
                     dispatch { onEnd(isOpen = false) }
                 }
             }
@@ -184,10 +183,14 @@ internal class GlassDockWallpaperMonitor(
         }
     }
 
-    private fun observeAfter(method: Method, action: (ModernHook.Param) -> Unit) {
-        hooks += ModernHook.hookMethod(method, object : ModernHook.Callback() {
-            override fun afterHookedMethod(param: ModernHook.Param) = action(param)
-        }, priority = OBSERVER_PRIORITY)
+    private fun observeAfter(method: Method, action: (Any?) -> Unit) {
+        hooks += ModernHook.aroundMethod(method, priority = OBSERVER_PRIORITY) { chain ->
+            try {
+                chain.proceed()
+            } finally {
+                action(chain.thisObject)
+            }
+        }
     }
 
     private inline fun dispatch(crossinline update: GlassDockWallpaperState.() -> Unit) {

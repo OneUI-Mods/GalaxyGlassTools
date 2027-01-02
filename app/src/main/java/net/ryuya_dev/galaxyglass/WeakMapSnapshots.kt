@@ -21,18 +21,35 @@ internal fun <K, V> WeakHashMap<K, V>.snapshotPairs(): List<Pair<K, V>> =
  */
 private inline fun <K, V, R> WeakHashMap<K, V>.snapshotEntries(transform: (K, V) -> R): List<R> {
     val snapshot = ArrayList<R>()
-    try {
-        val iterator = entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            val key = entry.key ?: continue
-            val value = entry.value
-            snapshot.add(transform(key, value))
-        }
-    } catch (_: NoSuchElementException) {
-        // hasNext() の直後に回収済みの項目が除去されて next() が失敗しても、取得済みの分は返す。
-    } catch (_: ConcurrentModificationException) {
-        // コピー中に元のマップが変更された場合も、無効になったイテレータは再利用しない。
-    }
+    forEachLiveEntry { key, value -> snapshot.add(transform(key, value)) }
     return snapshot
+}
+
+/** 読み取り専用。キーが残っている項目だけを渡す。走査中にマップを変更する場合はコピーを使う。 */
+internal inline fun <K, V> WeakHashMap<K, V>.forEachLiveEntry(action: (K, V) -> Unit) {
+    val iterator = try {
+        entries.iterator()
+    } catch (_: NoSuchElementException) {
+        return
+    } catch (_: ConcurrentModificationException) {
+        return
+    }
+    while (true) {
+        val key: K
+        val value: V
+        try {
+            if (!iterator.hasNext()) return
+            val entry = iterator.next()
+            key = entry.key ?: continue
+            value = entry.value
+        } catch (_: NoSuchElementException) {
+            // 存在確認の直後に回収済みの項目が除去される場合がある。
+            return
+        } catch (_: ConcurrentModificationException) {
+            // 変更によって無効になったイテレータは再利用しない。
+            return
+        }
+        // 呼び出し元の例外は走査の中断と区別する。
+        action(key, value)
+    }
 }

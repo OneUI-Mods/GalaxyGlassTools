@@ -96,6 +96,10 @@ internal class GlassSystemSurfaceEffect(
 
     private enum class Placement { BACKGROUND, OVERLAY }
 
+    private companion object {
+        val PRESS_INTERPOLATOR by lazy { DecelerateInterpolator() }
+    }
+
     fun update(view: View, strength: Int, fallbackDp: Int, keepFill: Boolean = false,
         boundedPlate: Boolean = false): Boolean {
         if (strength <= 0 || view.width <= 0 || view.height <= 0 || !view.isShown) {
@@ -392,7 +396,7 @@ internal class GlassSystemSurfaceEffect(
         val button = WeakReference(view)
         pressAnimator = ValueAnimator.ofFloat(layer.press, target).apply {
             duration = if (pressed) 108L else 205L
-            interpolator = DecelerateInterpolator()
+            interpolator = PRESS_INTERPOLATOR
             addUpdateListener {
                 button.get()?.let { view -> updatePipPress(view, it.animatedValue as Float, animate = true) }
             }

@@ -616,7 +616,7 @@ internal class GlassHost(
             val dispatch = shade.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
             ModernHook.aroundMethod(dispatch) { chain ->
                 if (appearance.strength > 0 && (appearance.quick || appearance.notifications)) {
-                    val event = chain.args[0] as MotionEvent
+                    val event = chain.getArg(0) as MotionEvent
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         val wasUnlocked = unlocked
                         unlocked = keyguard?.isKeyguardLocked == false

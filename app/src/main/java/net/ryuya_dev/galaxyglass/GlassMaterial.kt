@@ -75,6 +75,18 @@ internal class GlassMaterial(private val density: Float) {
         APP_CHROME, PRIVACY_PANEL, PIP_CONTROL,
     }
 
+    companion object {
+        /** 幅・高さ・強度・夜間・着色・種類に順に 16・16・7・1・7・4 ビットを割り当てる。 */
+        internal fun packLightingKey(
+            width: Int, height: Int, strength: Int, dark: Boolean, tint: Int, profile: Profile,
+        ): Long {
+            if (width !in 0..0xffff || height !in 0..0xffff || strength !in 0..0x7f ||
+                tint !in 0..0x7f || profile.ordinal !in 0..0xf) return -1L
+            return width.toLong() or (height.toLong() shl 16) or (strength.toLong() shl 32) or
+                (if (dark) 1L shl 39 else 0L) or (tint.toLong() shl 40) or (profile.ordinal.toLong() shl 47)
+        }
+    }
+
     var tint: Int = GlassAppearance.DEFAULT_TINT
     val tintFactor: Float
         get() = tintFactor(tint)
@@ -87,13 +99,21 @@ internal class GlassMaterial(private val density: Float) {
     )
     private val outline = Path()
     private val corners = FloatArray(8)
+    private var cachedOutlineValid = false
+    private var cachedOutlineWidth = 0f
+    private var cachedOutlineHeight = 0f
+    private var cachedOutlineInset = 0f
+    private val cachedOutlineCorners = FloatArray(8)
     private val contourTransform = Matrix()
     private val surfaceLighting by lazy {
         if (Build.VERSION.SDK_INT < 33) null else runCatching { GlassSurfaceLighting(density) }
             .onFailure { Log.w("GalaxyGlassTools", "Glass bevel unavailable", it) }.getOrNull()
     }
     private var lightingGeneration = -1L
-    private val gradients = object : LinkedHashMap<Lighting, GlassGradients>(16, 0.75f, true) {
+    private val fastKeys = LongArray(16)
+    private val fastValues = arrayOfNulls<GlassGradients>(16)
+    private var fastCount = 0
+    private val fallbackGradients = object : LinkedHashMap<Lighting, GlassGradients>(16, 0.75f, true) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<Lighting, GlassGradients>?,
         ) = size > 16
@@ -107,6 +127,37 @@ internal class GlassMaterial(private val density: Float) {
         val tint: Int,
         val profile: Profile,
     )
+
+    /** 直近の項目を先頭に置き、満杯のときだけ末尾を押し出す。 */
+    private inline fun fastGradient(key: Long, create: () -> GlassGradients): GlassGradients {
+        var index = 0
+        while (index < fastCount && fastKeys[index] != key) index++
+        val value = if (index < fastCount) {
+            val cached = checkNotNull(fastValues[index])
+            if (index == 0) return cached
+            cached
+        } else {
+            val created = create()
+            if (fastCount < fastKeys.size) fastCount++ else index--
+            created
+        }
+        if (index > 0) {
+            fastKeys.copyInto(fastKeys, 1, 0, index)
+            fastValues.copyInto(fastValues, 1, 0, index)
+        }
+        fastKeys[0] = key
+        fastValues[0] = value
+        return value
+    }
+
+    private fun matchesOutline(width: Float, height: Float, inset: Float): Boolean {
+        if (!cachedOutlineValid || cachedOutlineWidth != width || cachedOutlineHeight != height ||
+            cachedOutlineInset != inset) return false
+        for (index in corners.indices) {
+            if (cachedOutlineCorners[index] != corners[index]) return false
+        }
+        return true
+    }
 
     fun draw(
         canvas: Canvas,
@@ -150,20 +201,33 @@ internal class GlassMaterial(private val density: Float) {
         val height = bottom - top
         if (width < 6f * density || height < 6f * density || strength <= 0 || opacity <= 0f ||
             canvas.quickReject(left, top, right, bottom)) return false
-        val lighting = Lighting(height.toInt(), width.toInt(), strength.coerceIn(0, 100), dark, tint, profile)
+        val w = width.toInt()
+        val h = height.toInt()
+        val clampedStrength = strength.coerceIn(0, 100)
+        val currentTint = tint
+        val packed = packLightingKey(w, h, clampedStrength, dark, currentTint, profile)
         val code = GlassLightingRuntime.capture()
         if (lightingGeneration != code.generation) {
             lightingGeneration = code.generation
-            gradients.clear()
+            fastCount = 0
+            fastValues.fill(null)
+            fallbackGradients.clear()
         }
-        val finish = gradients.getOrPut(lighting) {
-            GlassLightingRuntime.gradients(code, lighting.width, lighting.height, lighting.strength,
-                lighting.dark, lighting.tint, lighting.profile)
+        val finish = if (packed >= 0L) {
+            fastGradient(packed) {
+                GlassLightingRuntime.gradients(code, w, h, clampedStrength, dark, currentTint, profile)
+            }
+        } else {
+            val lighting = Lighting(h, w, clampedStrength, dark, currentTint, profile)
+            fallbackGradients.getOrPut(lighting) {
+                GlassLightingRuntime.gradients(code, w, h, clampedStrength, dark, currentTint, profile)
+            }
         }
         // クリップのすぐ内側に標準の角の曲線に沿って一本の線を描く。
         val lineWidth = (0.54f + strength * 0.0032f) * density
         val inset = lineWidth * 0.64f
         if (contour != null) {
+            cachedOutlineValid = false
             // 呼び出し側から正規化座標で標準の輪郭を受け取る。
             contourTransform.setScale(width - 2f * inset, height - 2f * inset)
             contourTransform.postTranslate(inset, inset)
@@ -174,9 +238,18 @@ internal class GlassMaterial(private val density: Float) {
             for (index in corners.indices) {
                 corners[index] = (radii[index].coerceIn(0f, radiusLimit) - inset).coerceAtLeast(0f)
             }
-            rect.set(inset, inset, width - inset, height - inset)
-            outline.rewind()
-            outline.addRoundRect(rect, corners, Path.Direction.CW)
+            // draw() からは同じ配列が渡されるため、全要素の補正を終えてから比較する。
+            if (!matchesOutline(width, height, inset)) {
+                cachedOutlineValid = false
+                rect.set(inset, inset, width - inset, height - inset)
+                outline.rewind()
+                outline.addRoundRect(rect, corners, Path.Direction.CW)
+                cachedOutlineWidth = width
+                cachedOutlineHeight = height
+                cachedOutlineInset = inset
+                corners.copyInto(cachedOutlineCorners)
+                cachedOutlineValid = true
+            }
         }
         val save = canvas.save()
         try {

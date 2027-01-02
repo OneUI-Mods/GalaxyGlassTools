@@ -218,7 +218,7 @@ internal class GlassFolderBackdrop(
                     val nativeInfo = info.get(owner)
                     val originalIcon = icon.get(nativeInfo) as? View
                     val nativeRadius = radius.getInt(nativeInfo).toFloat()
-                    val opening = chain.args[1] as Boolean
+                    val opening = chain.getArg(1) as Boolean
                     val settled = (target.get(owner) as? View)?.let { backgroundHost(it, folderTray) }
                     val iconCorner = originalIcon?.let { minOf(it.width, it.height) * 0.26f } ?: 0f
                     endMotion(owner)
@@ -238,9 +238,9 @@ internal class GlassFolderBackdrop(
             handles += ModernHook.aroundMethod(transform) { chain ->
                 val result = chain.proceed()
                 val motion = active[chain.thisObject] ?: return@aroundMethod result
-                if (chain.args[0] !== motion.moving.get()) return@aroundMethod result
-                val fraction = (chain.args[2] as Float).coerceIn(0f, 1f)
-                val openFraction = if (chain.args[1] == true) fraction else 1f - fraction
+                if (chain.getArg(0) !== motion.moving.get()) return@aroundMethod result
+                val fraction = (chain.getArg(2) as Float).coerceIn(0f, 1f)
+                val openFraction = if (chain.getArg(1) == true) fraction else 1f - fraction
                 if (abs(motion.openFraction - openFraction) >= 0.001f) {
                     motion.openFraction = openFraction
                     invalidateMotion(motion)

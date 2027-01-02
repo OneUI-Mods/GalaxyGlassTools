@@ -73,7 +73,7 @@ internal class GlassLockScreenState(
         windowHook = ModernHook.aroundMethod(applyWindow) { chain ->
             val result = chain.proceed()
             if (retired) return@aroundMethod result
-            val next = isShowing(requireNotNull(chain.args[0]))
+            val next = isShowing(requireNotNull(chain.getArg(0)))
             if (main.looper.isCurrentThread) observe(next) else updates.post { observe(next) }
             result
         }

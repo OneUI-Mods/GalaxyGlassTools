@@ -3,7 +3,7 @@ package net.ryuya_dev.galaxyglass
 import android.graphics.Path
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 
-/** Resolves the same corner geometry as Samsung's clip, including RTL and animated sizes. */
+/** 右から左への表示やアニメーション中の寸法も含め、Samsung のクリップと同じ角丸を取得する。 */
 internal class GlassQuickOutline(private val loader: ClassLoader) {
     private fun resolve(name: String) = DexSymbols.findClass(name, false, loader)
 
@@ -29,8 +29,8 @@ internal class GlassQuickOutline(private val loader: ClassLoader) {
         if (!rounded.isInstance(outline)) return null
         val rect = roundRect.get(outline)
         val radii = FloatArray(8)
-        for ((index, field) in radiusFields.withIndex()) {
-            val pair = field.getLong(rect)
+        for (index in radiusFields.indices) {
+            val pair = radiusFields[index].getLong(rect)
             radii[2 * index] = Float.fromBits((pair ushr 32).toInt())
             radii[2 * index + 1] = Float.fromBits(pair.toInt())
         }

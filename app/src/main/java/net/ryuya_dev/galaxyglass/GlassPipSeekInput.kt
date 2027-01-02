@@ -9,7 +9,7 @@ import net.ryuya_dev.galaxyglass.compat.compatibleDeclaredMethod
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
-/** Routes only strokes starting on the seek bar before Shell can classify them as PiP movement. */
+/** シークバーから始まる操作だけを、シェルが PiP の移動と判定する前に振り分ける。 */
 internal class GlassPipSeekInput(loader: ClassLoader) {
     private val bars = WeakHashMap<View, WeakReference<GlassPipProgress>>()
     private val strokes = WeakHashMap<Any, Stroke>()
@@ -51,7 +51,7 @@ internal class GlassPipSeekInput(loader: ClassLoader) {
         check(listenerEvent.returnType == Void.TYPE)
         ModernHook.deoptimize(receiverEvent)
         ModernHook.aroundMethod(listenerEvent) { chain ->
-            val event = chain.args[0] as? MotionEvent ?: return@aroundMethod chain.proceed()
+            val event = chain.getArg(0) as? MotionEvent ?: return@aroundMethod chain.proceed()
             val key = chain.thisObject ?: return@aroundMethod chain.proceed()
             if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return@aroundMethod chain.proceed()
             val handled = route(key, event) {
@@ -60,7 +60,7 @@ internal class GlassPipSeekInput(loader: ClassLoader) {
                 val view = menuView.get(menuController.get(handler)) as? View ?: return@route null
                 synchronized(bars) { bars[view]?.get() }
             }
-            // The receiver still acknowledges this input event through its stock finally block.
+            // 入力イベントの完了通知は受信側の標準の finally 処理に任せる。
             if (handled) null else chain.proceed()
         }
         HookEntry.log("GLASS_PIP_SEEK_INPUT_READY $packageName")

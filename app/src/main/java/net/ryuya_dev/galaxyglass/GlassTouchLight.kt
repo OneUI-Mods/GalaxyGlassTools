@@ -21,7 +21,7 @@ internal data class GlassPointer(val screenX: Float, val screenY: Float, val amo
     }
 }
 
-/** Follow the finger, then settle for a short time after release. Idle surfaces do no work. */
+/** 指の動きに追従し、離した直後だけ余光を残す。静止中の描画処理は行わない。 */
 internal class GlassTouchLight(private val redraw: () -> Unit) {
     var pointer: GlassPointer? = null
         private set
@@ -40,7 +40,7 @@ internal class GlassTouchLight(private val redraw: () -> Unit) {
                 settle?.cancel()
                 settle = ValueAnimator.ofFloat(last.amount, 0f).apply {
                     duration = 210
-                    interpolator = PathInterpolator(0.20f, 0.68f, 0.26f, 1f)
+                    interpolator = SETTLE_INTERPOLATOR
                     addUpdateListener {
                         val amount = it.animatedValue as Float
                         pointer = if (amount > 0.005f) last.copy(amount = amount) else null
@@ -58,5 +58,9 @@ internal class GlassTouchLight(private val redraw: () -> Unit) {
         if (pointer == null) return
         pointer = null
         redraw()
+    }
+
+    private companion object {
+        val SETTLE_INTERPOLATOR by lazy { PathInterpolator(0.20f, 0.68f, 0.26f, 1f) }
     }
 }

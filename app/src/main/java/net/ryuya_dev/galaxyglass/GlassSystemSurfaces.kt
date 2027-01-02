@@ -23,6 +23,7 @@ import android.widget.PopupWindow
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.RequiresApi
+import androidx.collection.SparseArrayCompat
 import androidx.core.view.OneShotPreDrawListener
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import java.lang.ref.WeakReference
@@ -67,7 +68,11 @@ internal class GlassSystemSurfaces(
     private val onLockDrawn: () -> Unit,
     private val onSurface: (String, GlassSurfaceStage) -> Unit,
 ) {
-    private val catalog = GlassSystemCatalog.resolve(app.resources)
+    private val catalog = GlassSystemCatalog.resolve(app.resources).let { resolved ->
+        SparseArrayCompat<GlassSystemCatalog.Surface>(resolved.size).apply {
+            for ((id, surface) in resolved) put(id, surface)
+        }
+    }
     private val nowBarCards = GlassNowBarCards()
     private val hooks = mutableListOf<ModernHook.Handle>()
     private val scopes = WeakHashMap<View, Scope>()
@@ -76,6 +81,8 @@ internal class GlassSystemSurfaces(
     private val loggedSurfaces = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val loggedRefractions = mutableSetOf<String>()
     private val refracting = WeakHashMap<View, Refraction>()
+    private var refractingPills = 0
+    private var refractingMedia = 0
     private val notificationPlates = WeakHashMap<View, Unit>()
     private val nowBarRootId = viewId("now_bar_rootview", GlassTargets.SYSTEM_UI)
     private val artworkId = viewId("sec_album_art")
@@ -107,15 +114,15 @@ internal class GlassSystemSurfaces(
         app.resources.getIdentifier(name, "id", packageName)
 
     private fun install() {
-        check(catalog.isNotEmpty() || nowBarRootId != 0) { "No SystemUI glass anchors resolved" }
+        check(catalog.size() != 0 || nowBarRootId != 0) { "No SystemUI glass anchors resolved" }
         val inflate = LayoutInflater::class.java.getMethod(
             "inflate", Int::class.javaPrimitiveType, ViewGroup::class.java, Boolean::class.javaPrimitiveType,
         )
         val show = Dialog::class.java.getMethod("show")
         hooks += ModernHook.aroundMethod(inflate) { chain ->
-            val spec = catalog[chain.args[0] as Int]
+            val spec = catalog[chain.getArg(0) as Int]
             if (retired || (spec == null && nowBarRootId == 0)) return@aroundMethod chain.proceed()
-            val parent = chain.args[1] as? ViewGroup
+            val parent = chain.getArg(1) as? ViewGroup
             val before = parent?.childCount ?: 0
             val result = chain.proceed()
             safely(spec?.name ?: GlassSystemCatalog.NOW_BAR_CARD) {
@@ -158,7 +165,14 @@ internal class GlassSystemSurfaces(
         app.contentResolver.registerContentObserver(Settings.System.getUriFor(REDUCE_TRANSPARENCY), false, observer)
         transparency = observer
         observeExistingShade()
-        HookEntry.log("GLASS_SYSTEM_CATALOG_READY layouts=${catalog.size}")
+        HookEntry.log("GLASS_SYSTEM_CATALOG_READY layouts=${catalog.size()}")
+    }
+
+    private fun catalogByName() = buildMap {
+        for (index in 0 until catalog.size()) {
+            val surface = catalog.valueAt(index)
+            put(surface.name, surface)
+        }
     }
 
     fun stateForReload(): Array<Any> = arrayOf(
@@ -168,7 +182,7 @@ internal class GlassSystemSurfaces(
 
     fun reconnect(saved: Any?) {
         val state = saved as? Array<*> ?: return
-        val known = catalog.values.associateBy(GlassSystemCatalog.Surface::name)
+        val known = catalogByName()
         for (item in (state.getOrNull(0) as? Array<*>).orEmpty()) {
             val pair = item as? Array<*> ?: continue
             val view = (pair.getOrNull(0) as? WeakReference<*>)?.get() as? View ?: continue
@@ -205,7 +219,7 @@ internal class GlassSystemSurfaces(
         scopes.clear()
         owners.clear()
         windows.clear()
-        refracting.clear()
+        clearRefractions()
         notificationPlates.clear()
         nowBarCards.clear()
     }
@@ -243,7 +257,7 @@ internal class GlassSystemSurfaces(
         val draw = owner.getDeclaredMethod("onDraw", Canvas::class.java)
         hooks += ModernHook.aroundMethod(draw) { chain ->
             val view = chain.thisObject as View
-            val canvas = chain.args[0] as Canvas
+            val canvas = chain.getArg(0) as Canvas
             val level = strength()
             val window = view.rootView.layoutParams as? WindowManager.LayoutParams
             if (level <= 0 || !allowsPanelGlass() || !main.looper.isCurrentThread ||
@@ -335,6 +349,31 @@ internal class GlassSystemSurfaces(
 
     private data class Refraction(val name: String, val effect: GlassSystemSurfaceEffect, val media: Boolean)
 
+    private fun putRefraction(target: View, plate: Refraction) {
+        refracting.put(target, plate)?.let { subtractRefraction(it) }
+        if (plate.effect.pill != null) refractingPills++
+        if (plate.media) refractingMedia++
+    }
+
+    private fun subtractRefraction(plate: Refraction) {
+        if (plate.effect.pill != null && refractingPills > 0) refractingPills--
+        if (plate.media && refractingMedia > 0) refractingMedia--
+    }
+
+    private fun removeRefraction(target: View) {
+        refracting.remove(target)?.let { subtractRefraction(it) }
+        if (refracting.isEmpty()) {
+            refractingPills = 0
+            refractingMedia = 0
+        }
+    }
+
+    private fun clearRefractions() {
+        refracting.clear()
+        refractingPills = 0
+        refractingMedia = 0
+    }
+
     private fun installNotificationControls() {
         val type = DexSymbols.findClass(
             "com.android.systemui.statusbar.notification.row.NotificationGuts", false, app.classLoader,
@@ -358,7 +397,7 @@ internal class GlassSystemSurfaces(
                 bounds.set(0, clipTop.getInt(view).coerceAtLeast(0), view.width,
                     actualHeight.getInt(view) - clipBottom.getInt(view).coerceAtLeast(0))
                 if (!bounds.intersect(0, 0, view.width, view.height)) return@safely
-                val stage = scope.drawNotificationControls(view, chain.args[0] as Canvas, bounds, stock, level)
+                val stage = scope.drawNotificationControls(view, chain.getArg(0) as Canvas, bounds, stock, level)
                 for (index in 0 until view.childCount) {
                     val child = view.getChildAt(index)
                     val childScope = scopes[child] ?: continue
@@ -377,25 +416,29 @@ internal class GlassSystemSurfaces(
         val child = ViewGroup::class.java.getDeclaredMethod("drawChild", Canvas::class.java, View::class.java,
             Long::class.javaPrimitiveType)
         val groupHook = ModernHook.aroundMethod(dispatch) { chain ->
-            if (!main.looper.isCurrentThread || refracting.isEmpty()) return@aroundMethod chain.proceed()
+            if (!main.looper.isCurrentThread || refracting.isEmpty() || !unlocked() || lockScreenVisible() ||
+                !screenOn() || reduceTransparency) return@aroundMethod chain.proceed()
             val group = chain.thisObject as ViewGroup
             val plate = refracting[group]
             if (plate != null && (!plate.media || group.findViewById<View>(artworkId)?.isShown != true)) {
-                drawShadeBackdrop(group, chain.args[0] as Canvas, plate)
+                drawShadeBackdrop(group, chain.getArg(0) as Canvas, plate)
             }
             chain.proceed()
         }
         try {
             val childHook = ModernHook.aroundMethod(child) { chain ->
-                if (!main.looper.isCurrentThread || refracting.isEmpty()) return@aroundMethod chain.proceed()
+                if (!main.looper.isCurrentThread || (refractingPills == 0 && refractingMedia == 0) ||
+                    refracting.isEmpty() || !unlocked() || lockScreenVisible() || !screenOn() ||
+                    reduceTransparency) return@aroundMethod chain.proceed()
                 val group = chain.thisObject as ViewGroup
-                val plate = refracting[group]
-                val target = chain.args[1] as View
-                val pill = if (target is TextView || target is SeekBar) refracting[target] else null
-                if (pill?.effect?.pill != null) drawShadeBackdrop(target, chain.args[0] as Canvas, pill)
+                val plate = if (refractingMedia != 0) refracting[group] else null
+                if (refractingPills == 0 && plate?.media != true) return@aroundMethod chain.proceed()
+                val target = chain.getArg(1) as View
+                val pill = if (refractingPills != 0 && (target is TextView || target is SeekBar)) refracting[target] else null
+                if (pill?.effect?.pill != null) drawShadeBackdrop(target, chain.getArg(0) as Canvas, pill)
                 val result = chain.proceed()
                 if (plate?.media == true && target.id == artworkId) {
-                    drawShadeBackdrop(group, chain.args[0] as Canvas, plate)
+                    drawShadeBackdrop(group, chain.getArg(0) as Canvas, plate)
                 }
                 result
             }
@@ -465,7 +508,7 @@ internal class GlassSystemSurfaces(
     }
 
     private fun observeExistingShade() = safely("existing shade") {
-        val known = catalog.values.associateBy { it.name }
+        val known = catalogByName()
         val type = DexSymbols.findClass("android.view.WindowManagerGlobal")
         val global = type.getMethod("getInstance").invoke(null)
         val roots = type.getMethod("getWindowViews").invoke(global) as? List<*> ?: return@safely
@@ -652,12 +695,18 @@ internal class GlassSystemSurfaces(
             oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
         ) = refresh()
 
+        private fun hasLockMediaAncestor(root: View): Boolean {
+            var parent = root.parent as? View
+            while (parent != null) {
+                if (parent.javaClass.name == LOCK_MEDIA_CONTAINER) return true
+                parent = parent.parent as? View
+            }
+            return false
+        }
+
         fun visibleStrength(root: View): Int {
             val locked = lockScreenVisible()
-            val onLock = spec.lockScreen || (locked && spec.name in MEDIA_LAYOUTS &&
-                generateSequence(root.parent as? View) { it.parent as? View }.any {
-                    it.javaClass.name == LOCK_MEDIA_CONTAINER
-                })
+            val onLock = spec.lockScreen || (locked && spec.name in MEDIA_LAYOUTS && hasLockMediaAncestor(root))
             val level = when {
                 onLock && locked -> lockStrength()
                 pill != null && !locked && unlocked() -> quickStrength()
@@ -773,7 +822,10 @@ internal class GlassSystemSurfaces(
             if (!effect.update(target, level, corner, keepFill, boundedPlate = corner > 0)) return false
             if (pipButton) pipControls?.attach(target, effect)
             if (shadeBackdrop && canUseShadeBackdrop && (target is ViewGroup || pill != null)) {
-                refracting[target] = Refraction(spec.name, effect, spec.name in MEDIA_LAYOUTS)
+                val existing = refracting[target]
+                if (existing == null || existing.effect !== effect || existing.name != spec.name) {
+                    putRefraction(target, Refraction(spec.name, effect, spec.name in MEDIA_LAYOUTS))
+                }
             }
             kept?.add(target)
             if (nowBarTargets == null && target !== view.get() && owners[target] !== this) {
@@ -792,7 +844,7 @@ internal class GlassSystemSurfaces(
             pipControls?.detach(target)
             effects.remove(target)?.restore(target)
             if (nowBarTargets == null && target !== view.get()) target.removeOnLayoutChangeListener(this)
-            refracting.remove(target)
+            removeRefraction(target)
             if (owners[target] === this) owners.remove(target)
         }
     }

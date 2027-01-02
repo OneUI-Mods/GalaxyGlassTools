@@ -122,7 +122,7 @@ class GlassRetirementTest {
         whenever(get.proceed()).thenReturn(stock)
         val draw = mock(Chain::class.java)
         whenever(draw.thisObject).thenReturn(host)
-        whenever(draw.args).thenReturn(listOf(canvas))
+        whenever(draw.getArg(0)).thenReturn(canvas)
         whenever(draw.proceed()).thenAnswer { hooks.getValue("get").run(get) }
         val scheduler = mock(Choreographer::class.java)
         mockStatic(Choreographer::class.java).use { api ->

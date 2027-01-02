@@ -12,6 +12,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.Choreographer
 import android.view.View
+import androidx.collection.SparseArrayCompat
 import net.ryuya_dev.galaxyglass.compat.DexSymbols
 import net.ryuya_dev.galaxyglass.compat.compatibleName
 import java.lang.ref.WeakReference
@@ -30,7 +31,11 @@ internal class GlassFolderIcons(
         HOME("home"), DOCK("dock"), DIY_HOME("diy"), DRAWER("drawer"),
     }
 
-    private class DrawHost(val view: View, val placement: Placement)
+    private class DrawHost {
+        var view: View? = null
+        var placement: Placement? = null
+        var checkedSource: Any? = null
+    }
 
     private class Capture(val supplier: Any, val background: Bitmap) {
         var icons: Bitmap? = null
@@ -53,7 +58,7 @@ internal class GlassFolderIcons(
     private val folderDraw = ThreadLocal<DrawHost>()
     private val scenes = WeakHashMap<Any, Scene>()
     private val seen = WeakHashMap<View, Unit>()
-    private val contours = mutableMapOf<Int, Path>()
+    private val contours = SparseArrayCompat<Path>()
     private val reported = mutableSetOf<Placement>()
     @Volatile private var failed = false
     @Volatile private var retired = false
@@ -91,7 +96,7 @@ internal class GlassFolderIcons(
             }
             handles += ModernHook.aroundMethod(build) { chain ->
                 if (retired || failed) return@aroundMethod chain.proceed()
-                val stockBackground = chain.args[0] as? Bitmap ?: return@aroundMethod chain.proceed()
+                val stockBackground = chain.getArg(0) as? Bitmap ?: return@aroundMethod chain.proceed()
                 val current = Capture(chain.thisObject, stockBackground)
                 val previous = capture.get()
                 capture.set(current)
@@ -112,16 +117,24 @@ internal class GlassFolderIcons(
             handles += ModernHook.aroundMethod(draw) { chain ->
                 val view = chain.thisObject as View
                 if (retired || !folderView.isInstance(view) || failed || level() <= 0 || view.display?.displayId != 0 ||
-                    !(chain.args[0] as Canvas).isHardwareAccelerated) return@aroundMethod chain.proceed()
+                    !(chain.getArg(0) as Canvas).isHardwareAccelerated) return@aroundMethod chain.proceed()
                 val ancestor = (getAncestor.invoke(view) as? Enum<*>)?.name
                 val placement = placementOf(view, ancestor) ?: return@aroundMethod chain.proceed()
-                seen[view] = Unit
-                val previous = folderDraw.get()
-                folderDraw.set(DrawHost(view, placement))
+                if (!seen.containsKey(view)) seen[view] = Unit
+                val host = folderDraw.get() ?: DrawHost().also { folderDraw.set(it) }
+                // 入れ子の描画では外側の判定結果も含めて復元し、最外周を抜けたら参照を残さない。
+                val previousView = host.view
+                val previousPlacement = host.placement
+                val previousSource = host.checkedSource
+                host.view = view
+                host.placement = placement
+                host.checkedSource = null
                 try {
                     chain.proceed()
                 } finally {
-                    if (previous == null) folderDraw.remove() else folderDraw.set(previous)
+                    host.view = previousView
+                    host.placement = previousPlacement
+                    host.checkedSource = previousSource
                 }
             }
             // 一部のホームでは Supplier 経由の呼び出しが型消去されたブリッジに入る。
@@ -129,24 +142,28 @@ internal class GlassFolderIcons(
                 ModernHook.deoptimize(get)
                 handles += ModernHook.aroundMethod(get) { chain ->
                     val result = chain.proceed()
-                    val view = folderDraw.get()?.view ?: return@aroundMethod result
+                    val host = folderDraw.get() ?: return@aroundMethod result
+                    val view = host.view ?: return@aroundMethod result
                     val source = chain.thisObject
                     if (retired || failed || level() <= 0 || result !is BitmapDrawable || result is Plate ||
-                        locked.invoke(source) == true || onlyIcons.invoke(source) == true) return@aroundMethod result
+                        locked.invoke(source) == true || onlyIcons.invoke(source) == true) {
+                        if (host.checkedSource === source) host.checkedSource = null
+                        return@aroundMethod result
+                    }
+                    host.checkedSource = source
                     try {
                         val scene = synchronized(scenes) { scenes[source] }
                         if (scene != null && result === scene.original) {
-                            val contour = contours.getOrPut(view.resources.configuration.densityDpi) {
-                                runCatching {
-                                    readMask(view, view.context)?.let(::readContour)
-                                }.getOrNull() ?: defaultContour()
-                            }
+                            val densityDpi = view.resources.configuration.densityDpi
+                            val contour = contours[densityDpi] ?: (runCatching {
+                                readMask(view, view.context)?.let(::readContour)
+                            }.getOrNull() ?: defaultContour()).also { contours.put(densityDpi, it) }
                             scene.plate ?: Plate(view, scene, source, contour) { onlyIcons.invoke(it) == true || locked.invoke(it) == true }
                                 .also { scene.plate = it }
                         } else {
-                            requestPreview(view, source, result) { host, model, expected ->
+                            requestPreview(view, source, result) { folder, model, expected ->
                                 if (expected !== getStockComposite.invoke(model) || onlyIcons.invoke(model) == true || locked.invoke(model) == true) null
-                                else previewFactory.invoke(host)?.let { invokeFactory.invoke(it) as? Bitmap }
+                                else previewFactory.invoke(folder)?.let { invokeFactory.invoke(it) as? Bitmap }
                             }
                             result
                         }
@@ -334,15 +351,17 @@ internal class GlassFolderIcons(
 
         override fun draw(canvas: Canvas) {
             val host = folderDraw.get()
+            val placement = host?.placement
             val model = supplier.get()
             val strength = level()
-            if (retired || host == null || model == null || strength <= 0 || failed || !canvas.isHardwareAccelerated ||
+            if (retired || host == null || placement == null || model == null || strength <= 0 ||
+                failed || !canvas.isHardwareAccelerated ||
                 bounds.isEmpty || scene.background?.isRecycled == true || scene.icons.isRecycled) {
                 super.draw(canvas)
                 return
             }
             try {
-                if (stockOnly(model)) {
+                if (host.checkedSource !== model && stockOnly(model)) {
                     super.draw(canvas)
                     return
                 }
@@ -372,8 +391,8 @@ internal class GlassFolderIcons(
                 } finally {
                     canvas.restoreToCount(save)
                 }
-                if (reported.add(host.placement)) {
-                    HookEntry.log("GLASS_HOME_CLOSED_FOLDER_DRAWN placement=${host.placement.label}")
+                if (reported.add(placement)) {
+                    HookEntry.log("GLASS_HOME_CLOSED_FOLDER_DRAWN placement=${placement.label}")
                     if (reported.size == 1) onDrawn()
                 }
             } catch (error: Exception) {

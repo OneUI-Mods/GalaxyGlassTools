@@ -159,7 +159,8 @@ internal class GlassDockRenderer : AutoCloseable {
         }
         // テクスチャの通知で、待機中のスタイルが先に描画される場合がある。
         if (!hasOutput || !hasFrame || (!newFrame && appliedShape === shape)) return false
-        Trace.beginSection(if (newFrame) "GlassDockStream.frame" else "GlassDockStream.style")
+        val tracing = Trace.isEnabled()
+        if (tracing) Trace.beginSection(if (newFrame) "GlassDockStream.frame" else "GlassDockStream.style")
         try {
             glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture)
             if (!hasAppliedTransform || !appliedTransform.contentEquals(transform)) {
@@ -172,7 +173,7 @@ internal class GlassDockRenderer : AutoCloseable {
             check(eglSwapBuffers(display, target)) { "EGL swap" }
             return true
         } finally {
-            Trace.endSection()
+            if (tracing) Trace.endSection()
         }
     }
 

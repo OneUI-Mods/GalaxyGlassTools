@@ -38,6 +38,7 @@ internal class GlassNotificationCards(
     private val onShelfDrawn: () -> Unit,
 ) {
     private val seen = WeakHashMap<View, Unit>()
+    private val layoutNames = HashMap<Class<*>, String>()
     private val location = IntArray(2)
     private val softened = WeakHashMap<Drawable, Alpha>()
     private var reported = false
@@ -82,11 +83,11 @@ internal class GlassNotificationCards(
         ModernHook.aroundMethod(draw) { chain ->
             val view = chain.thisObject as View
             val isShelf = shelf?.isInstance(view) == true
-            seen[view] = Unit
+            if (!seen.containsKey(view)) seen[view] = Unit
             val config = appearance()
             val parent = view.parent
             val native = original.get(view) as? Drawable ?: return@aroundMethod chain.proceed()
-            val canvas = chain.args[0] as Canvas
+            val canvas = chain.getArg(0) as Canvas
             val isRow = row.isInstance(parent) && mainBackground.get(parent) === view
             val onLock = !isShelf && isRow && isOnKeyguard(onKeyguard, parent)
             val enabled = if (onLock) config.lockScreen && lockScreenVisible() else config.notifications && unlocked()
@@ -166,11 +167,13 @@ internal class GlassNotificationCards(
         ModernHook.deoptimize(drawChild)
         ModernHook.aroundMethod(drawChild) { chain ->
             val config = appearance()
+            if (!unlocked() || lockScreenVisible() || !config.notifications || config.strength <= 0) {
+                return@aroundMethod chain.proceed()
+            }
             val owner = chain.thisObject as View
-            val canvas = chain.args[0] as Canvas
-            val child = chain.args[1] as View
-            if (!unlocked() || lockScreenVisible() || !config.notifications || config.strength <= 0 || !canvas.isHardwareAccelerated ||
-                !notification.isInstance(owner) || isOnKeyguard(onKeyguard, owner) ||
+            val canvas = chain.getArg(0) as Canvas
+            val child = chain.getArg(1) as View
+            if (!canvas.isHardwareAccelerated || !notification.isInstance(owner) || isOnKeyguard(onKeyguard, owner) ||
                 child.visibility != View.VISIBLE || contentView.invoke(owner) !== child) {
                 return@aroundMethod chain.proceed()
             }
@@ -201,7 +204,8 @@ internal class GlassNotificationCards(
                         radii, config.strength, night, material.tintFactor, config.strength * 0.0115f * visible)) {
                     material.drawSurface(canvas, left, top, right, bottom, radii, config.strength, night,
                         fill = false, rim = true, opacity = visible * 0.58f)
-                    val layoutName = child.javaClass.simpleName
+                    val childClass = child.javaClass
+                    val layoutName = layoutNames.getOrPut(childClass) { childClass.simpleName }
                     val reported = if (popup) reportedPopupLayouts else reportedLayouts
                     if (reported.add(layoutName)) {
                         val kind = if (popup) "DETAILED_POPUP" else "NOTIFICATION_CARD"
@@ -222,6 +226,7 @@ internal class GlassNotificationCards(
             (view.parent as? View)?.invalidate()
         }
         seen.clear()
+        layoutNames.clear()
     }
 
     fun backdropChanged() {

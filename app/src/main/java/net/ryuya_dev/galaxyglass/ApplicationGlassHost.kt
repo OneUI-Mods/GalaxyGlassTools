@@ -76,6 +76,8 @@ internal class ApplicationGlassHost(
     private val samsungViewBlur by lazy { runCatching { SamsungViewBlur() }.getOrNull() }
     private val activityWindows = WeakHashMap<Activity, WeakReference<View>>()
     private val rolesByType = ViewRoleCache(COMMON_WIDGETS::get)
+    private val sensitiveClasses = HashMap<Class<*>, Boolean>()
+    private val cardViewClasses = HashMap<Class<*>, Boolean>()
     private val acceptsWrappedBackground = mutableMapOf<Class<*>, Boolean>()
     private val plateNames = ApplicationGlassTargets.plates(app.packageName) + ApplicationGlassTargets.sheetPlates
     private val inputMethodPlateNames = ApplicationGlassTargets.inputMethodPlates(app.packageName)
@@ -152,6 +154,8 @@ internal class ApplicationGlassHost(
             HookEntry.log("GLASS_APP_WINDOW_RETIRE ${it.javaClass.simpleName}")
         }
         views.clear()
+        sensitiveClasses.clear()
+        cardViewClasses.clear()
     }
 
     fun start(firstActivity: Activity?, previous: Array<*>? = null) {
@@ -254,8 +258,8 @@ internal class ApplicationGlassHost(
                 "inflate", Int::class.javaPrimitiveType, ViewGroup::class.java, Boolean::class.javaPrimitiveType,
             )
             ModernHook.aroundMethod(inflate) { chain ->
-                val radius = layouts[chain.args[0] as Int] ?: return@aroundMethod chain.proceed()
-                val parent = chain.args[1] as? ViewGroup
+                val radius = layouts[chain.getArg(0) as Int] ?: return@aroundMethod chain.proceed()
+                val parent = chain.getArg(1) as? ViewGroup
                 val before = parent?.childCount ?: 0
                 val result = chain.proceed()
                 val children = if (parent != null && result === parent) {
@@ -302,9 +306,9 @@ internal class ApplicationGlassHost(
             ModernHook.aroundMethod(add) { chain ->
                 val result = chain.proceed()
                 if (main.looper.isCurrentThread) safely {
-                    val params = chain.args[1] as? WindowManager.LayoutParams
+                    val params = chain.getArg(1) as? WindowManager.LayoutParams
                     if (params != null && isInputMethodWindow(params)) {
-                        observeInputMethod(chain.args[0] as View, params)
+                        observeInputMethod(chain.getArg(0) as View, params)
                     }
                 }
                 result
@@ -348,7 +352,7 @@ internal class ApplicationGlassHost(
                             }
                             return@safely
                         }
-                        if (sensitive(dialog.javaClass.name)) return@safely
+                        if (isSensitive(dialog.javaClass)) return@safely
                         val owner = activityOf(dialog.context)
                         if (owner == null && inputMethod.get() != null) return@safely
                         val sheet = sheetPanelId != 0 && decor.findViewById<View>(sheetPanelId) != null
@@ -369,7 +373,7 @@ internal class ApplicationGlassHost(
                     val popup = chain.thisObject as PopupWindow
                     val content = popup.contentView
                     if (popup.isShowing && content != null && belongsToApp(content) &&
-                        !sensitive(popup.javaClass.name) && !sensitive(content.javaClass.name)) {
+                        !isSensitive(popup.javaClass) && !isSensitive(content.javaClass)) {
                         val root = content.rootView
                         val attributes = root.layoutParams as? WindowManager.LayoutParams
                         if (attributes != null && permitted(attributes)) {
@@ -413,7 +417,7 @@ internal class ApplicationGlassHost(
         resumed = WeakReference(activity)
         updateInteractive()
         val window = activity.window ?: return@safely
-        if (!permitted(window.attributes) || sensitive(activity.javaClass.name)) return@safely
+        if (!permitted(window.attributes) || isSensitive(activity.javaClass)) return@safely
         val root = window.peekDecorView() ?: return@safely
         activityWindows[activity] = WeakReference(root)
         observe(root, activity, window, null)
@@ -436,7 +440,7 @@ internal class ApplicationGlassHost(
         root: View, owner: Activity?, window: Window?, panel: View?, ime: Boolean = false,
         uninstallPrompt: Boolean = false,
     ) {
-        if (retired || (!uninstallPrompt && owner?.javaClass?.name?.let(::sensitive) == true)) return
+        if (retired || (!uninstallPrompt && owner?.javaClass?.let(::isSensitive) == true)) return
         if (views.containsKey(root)) return
         val binding = WindowBinding(root, owner, window, panel, ime, uninstallPrompt)
         views[root] = binding
@@ -457,7 +461,7 @@ internal class ApplicationGlassHost(
 
     private fun composeStrength(view: View): Int {
         if (config.strength <= 0 || !interactive || reduced || blocked || !belongsToApp(view) ||
-            !view.isShown || activityOf(view.context)?.javaClass?.name?.let(::sensitive) == true) return 0
+            !view.isShown || activityOf(view.context)?.javaClass?.let(::isSensitive) == true) return 0
         val params = view.rootView.layoutParams as? WindowManager.LayoutParams ?: return 0
         return if (permitted(params) && ensureGuard()) config.strength else 0
     }
@@ -543,7 +547,19 @@ internal class ApplicationGlassHost(
         return resumed.get()
     }
 
-    private fun sensitive(name: String): Boolean = SENSITIVE.any { name.contains(it, ignoreCase = true) }
+    private fun isSensitive(type: Class<*>): Boolean = sensitiveClasses.getOrPut(type) {
+        val name = type.name
+        SENSITIVE.any { name.contains(it, ignoreCase = true) }
+    }
+
+    private fun isCardView(type: Class<*>): Boolean = cardViewClasses.getOrPut(type) {
+        var current: Class<*>? = type
+        while (current != null) {
+            if (current.name == "androidx.cardview.widget.CardView") return@getOrPut true
+            current = current.superclass
+        }
+        false
+    }
 
     private fun hasVisibleBackground(view: View): Boolean = when (val background = view.background) {
         null -> false
@@ -633,7 +649,7 @@ internal class ApplicationGlassHost(
             if (uninstallPrompt) {
                 val activity = owner.get() ?: return false
                 if (!isUninstallConfirmation(activity)) return false
-            } else if (resumed.get()?.javaClass?.name?.let(::sensitive) == true) return false
+            } else if (resumed.get()?.javaClass?.let(::isSensitive) == true) return false
             val params = window.get()?.attributes ?: root.layoutParams as? WindowManager.LayoutParams ?: return false
             return if (ime) permitsInputMethod(params) else permitted(params)
         }
@@ -735,8 +751,7 @@ internal class ApplicationGlassHost(
             val decorPlate = uninstallPrompt && view === root.get()
             if (old != null && (decorPlate || old.overlay || old === view.background)) return
             val canvasToolbar = ApplicationGlassTargets.usesOverlay(app.packageName, view.javaClass.name)
-            val hostedCard = generateSequence(view.javaClass as Class<*>?) { it.superclass }
-                .any { it.name == "androidx.cardview.widget.CardView" }
+            val hostedCard = isCardView(view.javaClass)
             val overlay = hostedCard || canvasToolbar
             // 共変戻り値のゲッターが背景を具体的な Drawable 型へキャストする場合がある。
             if (!overlay && !acceptsWrappedBackground.getOrPut(view.javaClass) {
@@ -922,20 +937,20 @@ internal class ApplicationGlassHost(
                 rootToScreen.reset()
                 root.transformMatrixToGlobal(rootToScreen)
                 if (!rootToScreen.invert(screenToRoot)) return
-                for ((view, plate) in plates.snapshotPairs()) {
+                plates.forEachLiveEntry { view, plate ->
                     if (!view.isShown || (!plate.overlay && view.background !== plate) ||
-                        !view.getLocalVisibleRect(visible)) continue
+                        !view.getLocalVisibleRect(visible)) return@forEachLiveEntry
                     plateToScreen.reset()
                     view.transformMatrixToGlobal(plateToScreen)
                     plateToRoot.setConcat(screenToRoot, plateToScreen)
                     projected.set(visible)
                     plateToRoot.mapRect(projected)
-                    if (contentRegion.contains(projected) || !plate.shapeForClipping(view, plateShape)) continue
+                    if (contentRegion.contains(projected) || !plate.shapeForClipping(view, plateShape)) return@forEachLiveEntry
                     // スクロールとクリップを反映したうえで角丸プレートをウィンドウ座標に変換する。
                     plateClip.rewind()
                     plateClip.addRect(visible.left.toFloat(), visible.top.toFloat(), visible.right.toFloat(),
                         visible.bottom.toFloat(), Path.Direction.CW)
-                    if (!plateShape.op(plateClip, Path.Op.INTERSECT) || plateShape.isEmpty) continue
+                    if (!plateShape.op(plateClip, Path.Op.INTERSECT) || plateShape.isEmpty) return@forEachLiveEntry
                     occupied.addPath(plateShape, plateToRoot)
                 }
                 if (!occupied.isEmpty) barRegion.op(occupied, Path.Op.DIFFERENCE)

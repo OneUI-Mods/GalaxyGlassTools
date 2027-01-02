@@ -47,6 +47,7 @@ internal class GlassVolumePanel(
 ) {
     private enum class Role { COMPACT, EFFECT, DUAL, EXPANDED, AOSP }
 
+    private val handles = mutableListOf<ModernHook.Handle>()
     private val panels = WeakHashMap<Dialog, Panel>()
     private var active: Panel? = null
     private val drawn = mutableSetOf<Role>()
@@ -60,26 +61,30 @@ internal class GlassVolumePanel(
     private val nativeIds = AnchorIds.read(app.resources, app.packageName, "volume_panel", "volume_panel_dual_view_background")
     private var reduceTransparency = reducedTransparency(app)
     private var transparency: ContentObserver? = null
-    private var retired = false
+    @Volatile private var retired = false
 
     init {
-        val handles = mutableListOf<ModernHook.Handle>()
         try {
-            for ((name, expanded) in listOf("standard.VolumePanelWindow" to false, "expand.VolumePanelExpandWindow" to true)) {
-                val type = DexSymbols.findClass("com.android.systemui.volume.view.$name", false, loader)
-                    .asSubclass(Dialog::class.java)
-                val onStop = type.getDeclaredMethod("onStop")
-                handles += watchStart(type, expanded, nativeIds)
-                handles += watchStop(onStop)
+            installHooks {
+                for ((name, expanded) in listOf("standard.VolumePanelWindow" to false, "expand.VolumePanelExpandWindow" to true)) {
+                    val type = DexSymbols.findClass("com.android.systemui.volume.view.$name", false, loader)
+                        .asSubclass(Dialog::class.java)
+                    val onStop = type.getDeclaredMethod("onStop")
+                    handles += watchStart(type, expanded, nativeIds)
+                    handles += watchStop(onStop)
+                }
             }
             runCatching {
                 val root = app.resources.getIdentifier("volume_dialog_background", "id", app.packageName)
-                watchAospDialog(loader, root)
+                installHooks {
+                    handles += watchAospDialog(loader, root)
+                    HookEntry.log("GLASS_VOLUME_AOSP_READY")
+                }
             }.onFailure {
                 HookEntry.log("GLASS_VOLUME_AOSP_UNAVAILABLE ${it.javaClass.simpleName}")
             }
             pluginDiscovery?.observe { context, pluginLoader ->
-                worker.execute { prepareSoundAssistant(context, pluginLoader) }
+                if (!retired) worker.execute { prepareSoundAssistant(context, pluginLoader) }
             }
             val observer = object : ContentObserver(main) {
                 override fun onChange(selfChange: Boolean) {
@@ -91,8 +96,22 @@ internal class GlassVolumePanel(
             app.contentResolver.registerContentObserver(Settings.System.getUriFor(REDUCE_TRANSPARENCY), false, observer)
             transparency = observer
         } catch (error: Throwable) {
-            handles.asReversed().forEach(ModernHook.Handle::unhook)
+            close()
             throw error
+        }
+    }
+
+    /** 退避と登録を直列化し、失敗時は今回の登録分だけを逆順に解除する。 */
+    private inline fun installHooks(install: () -> Unit) {
+        synchronized(handles) {
+            if (retired) return
+            val start = handles.size
+            try {
+                install()
+            } catch (error: Throwable) {
+                handles.subList(start, handles.size).releaseHooks()
+                throw error
+            }
         }
     }
 
@@ -131,21 +150,21 @@ internal class GlassVolumePanel(
         chain.proceed()
     }
 
-    private fun watchAospDialog(loader: ClassLoader, root: Int) {
+    private fun watchAospDialog(loader: ClassLoader, root: Int): ModernHook.Handle {
         check(root != 0)
         val type = DexSymbols.findClass("com.android.systemui.volume.dialog.VolumeDialog", false, loader)
             .asSubclass(Dialog::class.java)
         val create = type.getDeclaredMethod("onCreate", Bundle::class.java)
         ModernHook.deoptimize(create)
-        ModernHook.aroundMethod(create) { chain ->
+        return ModernHook.aroundMethod(create) { chain ->
             val result = chain.proceed()
             safely { show(chain.thisObject as Dialog, false, nativeIds, aospRoot = root) }
             result
         }
-        HookEntry.log("GLASS_VOLUME_AOSP_READY")
     }
 
     private fun prepareSoundAssistant(context: Context, loader: ClassLoader) {
+        if (retired) return
         runCatching {
             val resources = context.resources
             val ids = AnchorIds.read(resources, SOUND_ASSISTANT, "volume_star", "volume_star_dual_view")
@@ -174,44 +193,43 @@ internal class GlassVolumePanel(
             val expanded = Class.forName(requireNotNull(windows["expanded"]), false, loader).asSubclass(Dialog::class.java)
             check(standard != expanded)
             main.post {
-                if (retired) return@post
                 runCatching {
-                    val standardHook = watchStart(standard, expanded = false, ids)
-                    try {
-                        watchStart(expanded, expanded = true, ids)
-                    } catch (error: Throwable) {
-                        standardHook.unhook()
-                        throw error
-                    }
-                    // 終了フックを登録できない場合も、従来どおりビューの切断時に片付ける。
-                    for (window in listOf(standard, expanded)) {
-                        val onStop = resolveSoundAssistantStop(window) ?: continue
-                        runCatching { watchStop(onStop) }.onFailure {
-                            HookEntry.log("GLASS_SOUND_ASSISTANT_STOP_UNAVAILABLE ${window.name} ${it.javaClass.simpleName}")
+                    installHooks {
+                        handles += watchStart(standard, expanded = false, ids)
+                        handles += watchStart(expanded, expanded = true, ids)
+                        // 終了フックを登録できない場合も、従来どおりビューの切断時に片付ける。
+                        for (window in listOf(standard, expanded)) {
+                            val onStop = resolveSoundAssistantStop(window) ?: continue
+                            runCatching { handles += watchStop(onStop) }.onFailure {
+                                HookEntry.log("GLASS_SOUND_ASSISTANT_STOP_UNAVAILABLE ${window.name} ${it.javaClass.simpleName}")
+                            }
                         }
+                        if (ids.effect != 0) runCatching {
+                            handles += watchSoundAssistantEffect(loader)
+                        }.onFailure {
+                            HookEntry.log("GLASS_VOLUME_EFFECT_UNAVAILABLE ${it.javaClass.simpleName}")
+                        }
+                        HookEntry.log("GLASS_SOUND_ASSISTANT_READY")
                     }
-                    if (ids.effect != 0) watchSoundAssistantEffect(loader)
-                    HookEntry.log("GLASS_SOUND_ASSISTANT_READY")
                 }.onFailure { HookEntry.log("GLASS_SOUND_ASSISTANT_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}") }
             }
         }.onFailure { HookEntry.log("GLASS_SOUND_ASSISTANT_UNAVAILABLE ${it.javaClass.simpleName}: ${it.message}") }
     }
 
-    private fun watchSoundAssistantEffect(loader: ClassLoader) {
-        runCatching {
-            val type = Class.forName("com.samsung.systemui.volumestar.extension.variation.effectbar.row.EffectRenderView",
-                false, loader).asSubclass(View::class.java)
-            val onDraw = type.getDeclaredMethod("onDraw", Canvas::class.java)
-            ModernHook.deoptimize(onDraw)
-            ModernHook.aroundMethod(onDraw) { chain ->
-                val result = chain.proceed()
-                active?.drawEffect(chain.thisObject as View, chain.args[0] as Canvas)
-                result
-            }
-        }.onFailure { HookEntry.log("GLASS_VOLUME_EFFECT_UNAVAILABLE ${it.javaClass.simpleName}") }
+    private fun watchSoundAssistantEffect(loader: ClassLoader): ModernHook.Handle {
+        val type = Class.forName("com.samsung.systemui.volumestar.extension.variation.effectbar.row.EffectRenderView",
+            false, loader).asSubclass(View::class.java)
+        val onDraw = type.getDeclaredMethod("onDraw", Canvas::class.java)
+        ModernHook.deoptimize(onDraw)
+        return ModernHook.aroundMethod(onDraw) { chain ->
+            val result = chain.proceed()
+            active?.drawEffect(chain.thisObject as View, chain.getArg(0) as Canvas)
+            result
+        }
     }
 
     private fun show(dialog: Dialog, expanded: Boolean, ids: AnchorIds, aospRoot: Int = 0) {
+        if (retired) return
         val window = dialog.window ?: return
         if (window.attributes.type != GlassPanelBackdrop.VOLUME_WINDOW_TYPE ||
             window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return
@@ -249,7 +267,11 @@ internal class GlassVolumePanel(
     fun idleForHotReload() = panels.snapshotKeys().none(Dialog::isShowing)
 
     fun close() {
-        retired = true
+        synchronized(handles) {
+            if (retired) return
+            retired = true
+            handles.releaseHooks()
+        }
         try {
             transparency?.let { app.contentResolver.unregisterContentObserver(it) }
         } finally {

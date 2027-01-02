@@ -201,15 +201,19 @@ internal class GlassQuickTiles(
         invalidateDraw = drawNode?.let { node ->
             runCatching { type("androidx.compose.ui.node.DrawModifierNodeKt").getMethod("invalidateDraw", node.type) }.getOrNull()
         }
-        val locate = drawNode?.let {
-            runCatching {
+        val coordinatorMethod = drawNode?.let {
+            try {
                 val node = type("androidx.compose.ui.node.DelegatableNode")
-                val coordinator = type("androidx.compose.ui.node.DelegatableNodeKt")
+                type("androidx.compose.ui.node.DelegatableNodeKt")
                     .getMethod("requireCoordinator-64DMado", node, Int::class.javaPrimitiveType)
-                val position = coordinator.returnType.getMethod("localToScreen-MK-Hz9U", Long::class.javaPrimitiveType)
-                val location: (Any) -> Long = { target -> position.invoke(coordinator.invoke(null, target, 4), 0L) as Long }
-                location
-            }.getOrNull()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        val positionMethod = try {
+            coordinatorMethod?.returnType?.getMethod("localToScreen-MK-Hz9U", Long::class.javaPrimitiveType)
+        } catch (_: Throwable) {
+            null
         }
         val draw = type("androidx.compose.ui.draw.DrawModifierKt").getMethod("drawWithContent", modifier, function)
 
@@ -217,7 +221,7 @@ internal class GlassQuickTiles(
             var lastSize: Size? = null
             var geometry: GlassQuickOutline.Geometry? = null
 
-            fun frame(nativeScope: Any): Frame? {
+            fun frame(nativeScope: Any, node: Any?): Frame? {
                 val packed = getSize.invoke(nativeScope) as Long
                 val width = Float.fromBits((packed ushr 32).toInt())
                 val height = Float.fromBits(packed.toInt())
@@ -243,10 +247,17 @@ internal class GlassQuickTiles(
                 if (touch == null && backdrop()?.isDrawReady() != true) {
                     return Frame(canvas, shape, null, Float.NaN, Float.NaN)
                 }
-                val node = drawNode?.get(nativeScope)
-                val position = node?.let { runCatching { locate?.invoke(it) }.getOrNull() }
-                val screenX = position?.let { Float.fromBits((it ushr 32).toInt()) } ?: Float.NaN
-                val screenY = position?.let { Float.fromBits(it.toInt()) } ?: Float.NaN
+                if (node == null || coordinatorMethod == null || positionMethod == null) {
+                    return Frame(canvas, shape, null, Float.NaN, Float.NaN)
+                }
+                val position = try {
+                    val coordinator = coordinatorMethod.invoke(null, node, COORDINATOR_MASK)
+                    positionMethod.invoke(coordinator, ZERO_OFFSET) as Long
+                } catch (_: Throwable) {
+                    return Frame(canvas, shape, null, Float.NaN, Float.NaN)
+                }
+                val screenX = Float.fromBits((position ushr 32).toInt())
+                val screenY = Float.fromBits(position.toInt())
                 val light = if (screenX.isFinite() && screenY.isFinite()) {
                     touch?.onSurface(screenX, screenY, width, height, density)
                 } else null
@@ -257,11 +268,12 @@ internal class GlassQuickTiles(
                 when (called.name) {
                     invoke.name -> {
                         val nativeScope = requireNotNull(args?.firstOrNull())
-                        if (invalidateDraw != null) drawNode.get(nativeScope)?.let { drawNodes[it] = Unit }
+                        val node = drawNode?.get(nativeScope)
+                        if (invalidateDraw != null && node != null && !drawNodes.containsKey(node)) drawNodes[node] = Unit
                         val strength = strength(surface)
                         val mode = dark()
                         val frame = if (strength > 0) {
-                            try { frame(nativeScope) } catch (error: Exception) {
+                            try { frame(nativeScope, node) } catch (error: Exception) {
                                 disable(surface, error)
                                 null
                             }
@@ -414,7 +426,7 @@ internal class GlassQuickTiles(
         hooks += ModernHook.aroundMethod(clip) { chain ->
             val result = chain.proceed()
             val pass = active.get() ?: return@aroundMethod result
-            val nativeShape = chain.args[1]
+            val nativeShape = chain.getArg(1)
             if (pass.bound || !rounded.isInstance(nativeShape)) return@aroundMethod result
             // 壁紙付きのバーは BoxWithOutline が背景を省くので、同じ形のクリップに一度だけ重ねる。
             val mode = if (pass.transparentSliderBox && pass.boxShape === nativeShape) PlateMode.CLIP else pass.renderer.mode
@@ -435,8 +447,8 @@ internal class GlassQuickTiles(
             hooks += ModernHook.aroundMethod(box) { chain ->
                 val pass = active.get() ?: return@aroundMethod chain.proceed()
                 if (pass.bound || pass.renderer.mode != PlateMode.BOX) return@aroundMethod chain.proceed()
-                pass.boxShape = chain.args[5]
-                pass.transparentSliderBox = pass.surface == Surface.SLIDER && chain.args[4] == 0L
+                pass.boxShape = chain.getArg(5)
+                pass.transparentSliderBox = pass.surface == Surface.SLIDER && chain.getArg(4) == 0L
                 try {
                     chain.proceed()
                 } finally {
@@ -449,8 +461,8 @@ internal class GlassQuickTiles(
         hooks += ModernHook.aroundMethod(fill) { chain ->
             val pass = active.get() ?: return@aroundMethod chain.proceed()
             if (pass.bound) return@aroundMethod chain.proceed()
-            val shapeArg = chain.args[2]
-            val stock = chain.args[1] as Long
+            val shapeArg = chain.getArg(2)
+            val stock = chain.getArg(1) as Long
             if (stock and 0xffffffffL != 0L || stock ushr 56 < 6L) return@aroundMethod chain.proceed()
             if (pass.renderer.mode == PlateMode.SUBMENU && pass.nativeShape != null && shapeArg === rectangle) {
                 val args = chain.args.toTypedArray()
@@ -461,7 +473,7 @@ internal class GlassQuickTiles(
                 PlateMode.BOX -> pass.boxShape?.takeIf { it === shapeArg || shapeArg === rectangle }
                 PlateMode.FILL -> shapeArg?.takeIf(rounded::isInstance)
                 PlateMode.CLIPPED_FILL -> pass.nativeShape?.takeIf {
-                    shapeArg === rectangle && chain.args[0] === pass.clipModifier
+                    shapeArg === rectangle && chain.getArg(0) === pass.clipModifier
                 }
                 else -> null
             } ?: return@aroundMethod chain.proceed()
@@ -586,17 +598,17 @@ internal class GlassQuickTiles(
                 hooks += ModernHook.aroundMethod(method) { chain ->
                     val previous = active.get()
                     if (bidirectional) {
-                        val progress = chain.args[1]
+                        val progress = chain.getArg(1)
                         val selected = previous?.surface != Surface.SLIDER &&
-                            isStandaloneSlider(progress?.javaClass?.name, chain.args[12]?.javaClass?.name)
+                            isStandaloneSlider(progress?.javaClass?.name, chain.getArg(12)?.javaClass?.name)
                         sliderTrack?.bind(progress, selected)
                         if (!selected) return@aroundMethod chain.proceed()
                     }
                     if (renderer.surface == Surface.CIRCLE_TILE && (previous != null ||
-                            !isStandaloneRoundTile(chain.args[1]?.javaClass?.name, chain.args[10] as Boolean))) {
+                            !isStandaloneRoundTile(chain.getArg(1)?.javaClass?.name, chain.getArg(10) as Boolean))) {
                         return@aroundMethod chain.proceed()
                     }
-                    val surface = if (isPrivacyPanel?.invoke(chain.args.getOrNull(2)) == true) {
+                    val surface = if (isPrivacyPanel != null && isPrivacyPanel.invoke(chain.getArg(2))) {
                         Surface.PRIVACY_PANEL
                     } else renderer.surface
                     active.set(RenderPass(renderer, surface))
@@ -661,7 +673,7 @@ internal class GlassQuickTiles(
             // 純正のレイアウトと警告色の設定を先に完了させ、暗いガラス上でだけ白に変える。
             val result = chain.proceed()
             val view = chain.thisObject as? View ?: return@aroundMethod result
-            val volume = chain.args[0] as Int
+            val volume = chain.getArg(0) as Int
             synchronized(volumeIcons) { volumeIcons[view] = volume }
             runCatching {
                 val stream = streamField.getInt(view)
@@ -716,7 +728,7 @@ internal class GlassQuickTiles(
             type(scope + "DrawStyle"), type("androidx.compose.ui.graphics.ColorFilter"), Int::class.javaPrimitiveType)
         val tint = SliderTrack { strength(Surface.SLIDER) }
         fun hookRect(rect: Method, colorIndex: Int) = ModernHook.aroundMethod(rect) { chain ->
-            val stock = chain.args[colorIndex] as Long
+            val stock = chain.getArg(colorIndex) as Long
             val adjusted = tint.rectColor(stock)
             if (adjusted == stock) return@aroundMethod chain.proceed()
             val args = chain.args.toTypedArray()
@@ -724,7 +736,7 @@ internal class GlassQuickTiles(
             chain.proceed(args)
         }
         ModernHook.deoptimize(track)
-        val context = ModernHook.aroundMethod(track) { chain -> tint.draw(chain.args[1]) { chain.proceed() } }
+        val context = ModernHook.aroundMethod(track) { chain -> tint.draw(chain.getArg(1)) { chain.proceed() } }
         try {
             val draw = runCatching {
                 hookRect(drawScope.getDeclaredMethod("drawRect-n-J9OG0\$default", drawScope, *rectArgs, Int::class.javaPrimitiveType), 1)
@@ -845,7 +857,7 @@ internal class GlassQuickTiles(
             for ((renderer, changedIndex) in listOf(button to 5, tileBoxButton to 4)) {
                 ModernHook.deoptimize(renderer)
                 handles += ModernHook.aroundMethod(renderer) { chain ->
-                    val editorButton = (chain.args[1] as? Int)?.let(editLabels::contains) == true
+                    val editorButton = (chain.getArg(1) as? Int)?.let(editLabels::contains) == true
                     if (renderer == button && !editorButton) {
                         return@aroundMethod chain.proceed()
                     }
@@ -929,5 +941,10 @@ internal class GlassQuickTiles(
                 drawNodes.remove(node)
             }
         }
+    }
+
+    private companion object {
+        val COORDINATOR_MASK: Any = 4
+        val ZERO_OFFSET: Any = 0L
     }
 }

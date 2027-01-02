@@ -26,6 +26,7 @@ internal class GlassPipControls {
 
     private val handles = mutableListOf<ModernHook.Handle>()
     private val buttons = WeakHashMap<View, Button>()
+    @Volatile private var hasButtons = false
     private var retired = false
     private val actionRows = WeakHashMap<ViewGroup, Row>()
     private val vector by lazy { runCatching { VectorPaths() }.getOrNull() }
@@ -40,16 +41,23 @@ internal class GlassPipControls {
         }
     }
 
-    private fun button(view: View): Button? = synchronized(buttons) { buttons[view] }
+    private fun button(view: View): Button? = synchronized(buttons) {
+        val button = buttons[view]
+        // 最後のボタンが切断通知なしで回収された場合も、以後のフックを素通りさせる。
+        if (button == null && buttons.isEmpty()) hasButtons = false
+        button
+    }
 
     private fun install() {
         val coordinates = Float::class.javaPrimitiveType
         handles += ModernHook.aroundMethod(View::class.java.getMethod("drawableHotspotChanged", coordinates, coordinates)) { chain ->
+            if (!hasButtons) return@aroundMethod chain.proceed()
             val view = chain.thisObject as? View
-            if (view != null) button(view)?.effect?.setPipHotspot(chain.args[0] as Float, chain.args[1] as Float)
+            if (view != null) button(view)?.effect?.setPipHotspot(chain.getArg(0) as Float, chain.getArg(1) as Float)
             chain.proceed()
         }
         handles += ModernHook.aroundMethod(View::class.java.getMethod("setPressed", Boolean::class.javaPrimitiveType)) { chain ->
+            if (!hasButtons) return@aroundMethod chain.proceed()
             val view = chain.thisObject as? View
             val result = chain.proceed()
             if (view != null) button(view)?.effect?.setPipPressed(view, view.isPressed && view.isEnabled)
@@ -58,9 +66,10 @@ internal class GlassPipControls {
         runCatching {
             PipBlur().also { native ->
                 handles += ModernHook.aroundMethod(native.setInfo) { chain ->
+                    if (!hasButtons) return@aroundMethod chain.proceed()
                     val view = chain.thisObject as? View ?: return@aroundMethod chain.proceed()
                     val button = button(view) ?: return@aroundMethod chain.proceed()
-                    val stock = chain.args[0]
+                    val stock = chain.getArg(0)
                     if (stock != null && stock === button.appliedBlur) return@aroundMethod chain.proceed()
                     val clearer = stock?.let { runCatching { native.clearer(it) }.getOrNull() }
                     val result = if (clearer == null) chain.proceed() else chain.proceed(arrayOf(clearer))
@@ -93,6 +102,7 @@ internal class GlassPipControls {
                 }
             }
         }
+        hasButtons = buttons.isNotEmpty()
         updateArtwork(view, button)
         button.effect.setPipPressed(view, view.isPressed && view.isEnabled)
     }
@@ -112,7 +122,9 @@ internal class GlassPipControls {
     }
 
     fun detach(view: View) {
-        val button = synchronized(buttons) { buttons.remove(view) } ?: return
+        val button = synchronized(buttons) {
+            buttons.remove(view).also { hasButtons = buttons.isNotEmpty() }
+        } ?: return
         restore(view, button)
     }
 
@@ -133,6 +145,7 @@ internal class GlassPipControls {
         val remaining = synchronized(buttons) {
             if (retired) return
             retired = true
+            hasButtons = false
             buttons.snapshotPairs().also { buttons.clear() }
         }
         handles.releaseHooks()

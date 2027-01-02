@@ -40,6 +40,49 @@ class WeakMapSnapshotsTest {
     }
 
     @Test
+    fun liveEntriesVisitEachKeyOnceAndKeepNullValuesButNotNullKeys() {
+        val map = WeakHashMap<String?, Int?>()
+        map["first"] = 1
+        map["second"] = 1
+        map["third"] = null
+        map[null] = 99
+        val visited = mutableMapOf<String?, Int?>()
+        map.forEachLiveEntry { key, value ->
+            assertFalse(visited.containsKey(key))
+            visited[key] = value
+        }
+        assertEquals(mapOf("first" to 1, "second" to 1, "third" to null), visited)
+        assertEquals(4, map.size)
+    }
+
+    @Test
+    fun liveEntriesIgnoreEmptyMapsEvenWithAStaleSize() {
+        for (map in listOf(WeakHashMap<String, Int>(), StaleSizeMap())) {
+            map.forEachLiveEntry { _, _ -> error("空のマップに項目はありません") }
+        }
+    }
+
+    @Test
+    fun liveEntriesStopAfterTheLastReadableEntry() {
+        for (map in listOf(InterruptedMap { NoSuchElementException() }, InterruptedMap { ConcurrentModificationException() })) {
+            val visited = mutableListOf<Pair<String, Int>>()
+            map.forEachLiveEntry { key, value -> visited += key to value }
+            assertEquals(listOf("first" to 1), visited)
+        }
+    }
+
+    @Test
+    fun liveEntriesPropagateFailuresFromTheReader() {
+        val map = WeakHashMap(mapOf("key" to 1))
+        assertThrows(NoSuchElementException::class.java) {
+            map.forEachLiveEntry { _, _ -> throw NoSuchElementException() }
+        }
+        assertThrows(ConcurrentModificationException::class.java) {
+            map.forEachLiveEntry { _, _ -> throw ConcurrentModificationException() }
+        }
+    }
+
+    @Test
     fun staleSingleEntrySizeBreaksToListButSnapshotsAreEmpty() {
         val map = StaleSizeMap()
         assertEquals(1, map.size)

@@ -3,31 +3,46 @@ package net.ryuya_dev.galaxyglass
 import android.content.res.Resources
 import android.view.View
 import android.view.ViewGroup
+import androidx.collection.SparseArrayCompat
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 internal enum class NowBarPart { ITEM, BORDER, BACKGROUND, EXCLUDED, OTHER }
 
 /** プラグインの読み込み先ごとに、対象外を含めて解決済みの ID を再利用する。 */
 internal class NowBarIdCache<R : Any>(private val entryName: (R, Int) -> String) {
-    private val entries = WeakHashMap<R, MutableMap<Int, NowBarPart>>()
+    private val entries = WeakHashMap<R, SparseArrayCompat<NowBarPart>>()
+    private var lastResources = WeakReference<R>(null)
+    private var lastParts: SparseArrayCompat<NowBarPart>? = null
 
     fun part(resources: R, id: Int): NowBarPart {
         if (id == View.NO_ID || id == 0 || id ushr 24 == 0x01) return NowBarPart.OTHER
-        val parts = entries.getOrPut(resources) { HashMap() }
-        return parts.getOrPut(id) {
-            val name = runCatching { entryName(resources, id) }.getOrNull()
-            when {
-                name == "nowbar_item_root_view" -> NowBarPart.ITEM
-                name == "nowbar_card_border_stroke_view" -> NowBarPart.BORDER
-                name == "nowbar_cardview_background" -> NowBarPart.BACKGROUND
-                name == "nowbar_cardview_mpsm_background" || name?.startsWith("nowbar_card_settings_") == true ->
-                    NowBarPart.EXCLUDED
-                else -> NowBarPart.OTHER
+        val cached = lastParts
+        val parts = if (cached != null && lastResources.get() === resources) cached else {
+            entries.getOrPut(resources) { SparseArrayCompat() }.also {
+                lastResources = WeakReference(resources)
+                lastParts = it
             }
         }
+        parts[id]?.let { return it }
+        val name = runCatching { entryName(resources, id) }.getOrNull()
+        val part = when {
+            name == "nowbar_item_root_view" -> NowBarPart.ITEM
+            name == "nowbar_card_border_stroke_view" -> NowBarPart.BORDER
+            name == "nowbar_cardview_background" -> NowBarPart.BACKGROUND
+            name == "nowbar_cardview_mpsm_background" || name?.startsWith("nowbar_card_settings_") == true ->
+                NowBarPart.EXCLUDED
+            else -> NowBarPart.OTHER
+        }
+        parts.put(id, part)
+        return part
     }
 
-    fun clear() = entries.clear()
+    fun clear() {
+        lastResources.clear()
+        lastParts = null
+        entries.clear()
+    }
 }
 
 /** 各カードの候補を親へ集約し、カードの境界を越えて候補を持ち出さない。 */

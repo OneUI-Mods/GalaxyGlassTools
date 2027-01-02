@@ -86,8 +86,8 @@ internal class VolumePluginDiscovery(
         ModernHook.deoptimize(handler.getDeclaredMethod("handleLoadPlugin", ComponentName::class.java))
         ModernHook.aroundMethod(constructor) { chain ->
             val result = chain.proceed()
-            val context = chain.args[0] as? Context
-            val plugin = chain.args[1] as? ClassLoader
+            val context = chain.getArg(0) as? Context
+            val plugin = chain.getArg(1) as? ClassLoader
             if (context?.packageName == SOUND_ASSISTANT && plugin != null) {
                 register(context, plugin)
             }
